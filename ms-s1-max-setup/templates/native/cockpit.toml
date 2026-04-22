@@ -1,0 +1,32 @@
+name = "cockpit"
+display_name = "Cockpit"
+category = "Monitoring & Management"
+description = "Host OS web management dashboard"
+install_method = "native"
+default_port = 9090
+
+detect_systemd_unit = "cockpit.socket"
+
+post_install_notes = """
+Open:  https://<host>:9090
+(Cockpit serves HTTPS with a self-signed cert — browser will warn on first visit.)
+
+Log in with any OS user account that has a local password. Tailscale users
+can simply use the tailnet hostname and the same port.
+
+Changing the port: drop a systemd socket override like
+  sudo systemctl edit cockpit.socket
+and set:
+  [Socket]
+  ListenStream=
+  ListenStream=<new_port>
+Then:
+  sudo systemctl daemon-reload
+  sudo systemctl restart cockpit.socket
+"""
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "install", "-y", "cockpit"]
+
+[[native.steps]]
+cmd = ["sudo", "systemctl", "enable", "--now", "cockpit.socket"]

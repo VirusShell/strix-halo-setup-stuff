@@ -1,0 +1,19 @@
+name = "distrobox"
+display_name = "Distrobox"
+category = "Infrastructure"
+description = "Run containerised toolboxes on the host (plus podman runtime)"
+install_method = "native"
+
+post_install_notes = """
+- distrobox is a host-side CLI; there is no service to start.
+- Verify install:  distrobox --version
+- Services that need distrobox (e.g. ComfyUI) will use it automatically.
+- podman is installed alongside as the default container runtime. If you
+  already use docker, distrobox will prefer whatever is on PATH.
+"""
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "update"]
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "install", "-y", "distrobox", "podman"]

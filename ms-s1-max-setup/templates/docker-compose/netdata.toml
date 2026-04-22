@@ -1,0 +1,58 @@
+name = "netdata"
+display_name = "Netdata"
+category = "Monitoring & Management"
+description = "Real-time system and service monitoring with web dashboard"
+install_method = "docker-compose"
+default_port = 19999
+detect_container = "netdata"
+
+post_install_notes = """
+Open: http://localhost:{port}/
+
+Netdata runs with network_mode: host in this compose, so the default
+port (19999) comes from Netdata's own config, not from docker-compose
+port mapping. If you need to change it:
+
+  docker exec -it netdata nano /etc/netdata/netdata.conf
+  # set:  [web]  default port = <new_port>
+  docker restart netdata
+
+Because of host-network + PID=host + host volume mounts, Netdata sees
+the real host. This is the intended design for host metrics — do not
+run this on a machine where that level of access is not acceptable.
+"""
+
+[docker_compose]
+filename = "docker-compose.yml"
+body = '''
+services:
+  netdata:
+    image: netdata/netdata:latest
+    container_name: netdata
+    hostname: ms-s1-max
+    restart: unless-stopped
+    pid: host
+    network_mode: host
+    cap_add:
+      - SYS_PTRACE
+      - SYS_ADMIN
+    security_opt:
+      - apparmor:unconfined
+    volumes:
+      - netdataconfig:/etc/netdata
+      - netdatalib:/var/lib/netdata
+      - netdatacache:/var/cache/netdata
+      - /etc/passwd:/host/etc/passwd:ro
+      - /etc/group:/host/etc/group:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /etc/os-release:/host/etc/os-release:ro
+      - /var/log:/host/var/log:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  netdataconfig:
+  netdatalib:
+  netdatacache:
+'''

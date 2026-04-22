@@ -1,0 +1,47 @@
+name = "anythingllm"
+display_name = "AnythingLLM"
+category = "Knowledge & Automation"
+description = "Document chat, RAG, and workspace management for local LLMs"
+install_method = "docker-compose"
+default_port = 3001
+detect_container = "anythingllm"
+
+post_install_notes = """
+Open: http://localhost:{port}/
+
+On first load you'll configure the LLM provider (point it at your
+Lemonade Server on 13305 if you installed it), embedding model, and vector
+store. Document collections live under the 'anythingllm_storage' volume.
+
+If you plan to pair AnythingLLM with Lemonade Server, set the OpenAI-
+compatible endpoint to:
+  http://host.docker.internal:13305/api/v1
+(or the tailnet IP of the host, depending on your network setup).
+"""
+
+[docker_compose]
+filename = "docker-compose.yml"
+body = '''
+services:
+  anythingllm:
+    image: mintplexlabs/anythingllm:latest
+    container_name: anythingllm
+    restart: unless-stopped
+    ports:
+      - "{port}:3001"
+    environment:
+      - STORAGE_DIR=/app/server/storage
+    volumes:
+      - anythingllm_storage:/app/server/storage
+      - anythingllm_hotdir:/app/collector/hotdir
+      - anythingllm_outputs:/app/collector/outputs
+    cap_add:
+      - SYS_ADMIN
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  anythingllm_storage:
+  anythingllm_hotdir:
+  anythingllm_outputs:
+'''

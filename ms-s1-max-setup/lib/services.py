@@ -1,0 +1,522 @@
+"""Service template loader and installer dispatch.
+
+Service definitions live in ``templates/`` — one TOML file per service.
+Adding a service is adding a template file; the tool's core logic does not
+change.
+
+Template schema (per file):
+
+    name = "portainer"              # unique; used as key in state.toml
+    display_name = "Portainer"
+    category = "Infrastructure"     # one of the Services menu groups
+    description = "Web UI for managing containers"
+    install_method = "docker-compose"   # "docker-compose" | "native" | "distrobox"
+    default_port = 9443                  # optional
+    detect_container = "portainer"       # optional substring for docker ps
+    detect_systemd_unit = "cockpit.socket"  # optional
+    detect_distrobox = "comfyui"         # optional
+    post_install_notes = ""              # optional multi-line
+
+    # For docker-compose:
+    [docker_compose]
+    filename = "docker-compose.yml"
+    # Body is a literal YAML string; {port} is substituted with the resolved port.
+    body = '''
+    services:
+      portainer:
+        ...
+    '''
+
+    # For native:
+    [native]
+    # Shell-agnostic ordered steps, each a list (argv). Placeholders: {port}
+    steps = [
+      ["sudo", "apt-get", "install", "-y", "cockpit"],
+    ]
+
+    # For distrobox:
+    [distrobox]
+    container_name = "comfyui"
+    image = "ghcr.io/kyuz0/amd-strix-halo-toolboxes:comfyui"
+    create_args = ["--home", "$HOME/ai-stack/data/comfyui"]
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import compose, detect, ui, utils
+
+
+SUPPORTED_METHODS = {"docker-compose", "native", "distrobox"}
+
+
+@dataclass
+class ServiceTemplate:
+    name: str
+    display_name: str
+    category: str
+    description: str
+    install_method: str
+    default_port: int | None = None
+    detect_container: str | None = None
+    detect_systemd_unit: str | None = None
+    detect_distrobox: str | None = None
+    post_install_notes: str = ""
+    docker_compose: dict = field(default_factory=dict)
+    native: dict = field(default_factory=dict)
+    distrobox: dict = field(default_factory=dict)
+    source_path: Path | None = None
+
+
+@dataclass
+class ServiceStatus:
+    badge: str
+    detail: str
+
+
+# -- Loading ------------------------------------------------------------------
+
+
+def load_all(templates_dir: Path) -> list[ServiceTemplate]:
+    """Load every ``*.toml`` template under ``templates_dir`` recursively.
+
+    Returns a list sorted by (category, display_name) so menu order is stable.
+    """
+    templates_dir = Path(templates_dir)
+    if not templates_dir.exists():
+        return []
+    loaded: list[ServiceTemplate] = []
+    for path in sorted(templates_dir.rglob("*.toml")):
+        try:
+            loaded.append(_parse_template(path))
+        except (tomllib.TOMLDecodeError, KeyError, ValueError) as exc:
+            ui.error(f"Skipping bad template {path}: {exc}")
+    loaded.sort(key=lambda s: (s.category, s.display_name))
+    return loaded
+
+
+def _parse_template(path: Path) -> ServiceTemplate:
+    with open(path, "rb") as fh:
+        data = tomllib.load(fh)
+    method = data.get("install_method")
+    if method not in SUPPORTED_METHODS:
+        raise ValueError(
+            f"install_method must be one of {sorted(SUPPORTED_METHODS)}, got {method!r}"
+        )
+    required = ["name", "display_name", "category", "description", "install_method"]
+    for key in required:
+        if key not in data:
+            raise KeyError(f"Missing required key: {key}")
+    return ServiceTemplate(
+        name=data["name"],
+        display_name=data["display_name"],
+        category=data["category"],
+        description=data["description"],
+        install_method=data["install_method"],
+        default_port=data.get("default_port"),
+        detect_container=data.get("detect_container"),
+        detect_systemd_unit=data.get("detect_systemd_unit"),
+        detect_distrobox=data.get("detect_distrobox"),
+        post_install_notes=data.get("post_install_notes", ""),
+        docker_compose=data.get("docker_compose", {}),
+        native=data.get("native", {}),
+        distrobox=data.get("distrobox", {}),
+        source_path=path,
+    )
+
+
+# -- Menu integration ---------------------------------------------------------
+
+
+def render_menu_entries(
+    templates: list[ServiceTemplate], state: dict
+) -> list[tuple]:
+    """Build the tuple list expected by ``ui.render_menu(grouped=True)``.
+
+    Entries are grouped by category using empty-key header rows.
+    Each service gets a sequential numeric key starting at 1.
+    """
+    entries: list[tuple] = []
+    last_cat = None
+    index = 1
+    for svc in templates:
+        if svc.category != last_cat:
+            entries.append(("", svc.category, "", None))
+            last_cat = svc.category
+        done = detect_status(svc, state).is_installed
+        entries.append((str(index), svc.display_name, svc.description, done))
+        svc.menu_index = index  # attached for by_index lookup
+        index += 1
+    return entries
+
+
+def by_index(templates: list[ServiceTemplate], key: str) -> ServiceTemplate | None:
+    """Return the template matching the numeric menu key, or None."""
+    try:
+        idx = int(key)
+    except ValueError:
+        return None
+    for svc in templates:
+        if getattr(svc, "menu_index", None) == idx:
+            return svc
+    return None
+
+
+# -- Detection ---------------------------------------------------------------
+
+
+@dataclass
+class DetectedStatus:
+    is_installed: bool
+    badge: str
+    detail: str
+
+
+def detect_status(svc: ServiceTemplate, state: dict) -> DetectedStatus:
+    """Decide whether ``svc`` is installed — combining state.toml and live probes.
+
+    Detection supplements state.toml: if live probes say the service is there,
+    treat it as installed even if state.toml doesn't record it (per spec §7).
+    """
+    tracked = state.get("installed", {}).get(svc.name)
+    live_running = False
+    live_detail = ""
+
+    if svc.detect_container and detect.docker_container_running(svc.detect_container):
+        live_running = True
+        live_detail = "running (docker)"
+    elif svc.detect_systemd_unit and detect.systemd_unit_active(svc.detect_systemd_unit):
+        live_running = True
+        live_detail = f"active ({svc.detect_systemd_unit})"
+    elif svc.detect_distrobox and detect.distrobox_container_exists(svc.detect_distrobox):
+        live_running = True
+        live_detail = "present (distrobox)"
+
+    is_installed = bool(tracked) or live_running
+    if is_installed:
+        badge = ui.badge_done()
+        if tracked and live_running:
+            detail = f"installed {tracked}; {live_detail}"
+        elif tracked:
+            detail = f"installed {tracked}"
+        else:
+            detail = live_detail + " (untracked — installed outside this tool)"
+    else:
+        badge = ui.badge_todo()
+        detail = "not installed"
+    return DetectedStatus(is_installed=is_installed, badge=badge, detail=detail)
+
+
+# -- Installation dispatch ---------------------------------------------------
+
+
+def install_service(
+    svc: ServiceTemplate, tool_root: Path, cfg: dict, state: dict
+) -> bool:
+    """Present the confirmation screen and dispatch to the right installer.
+
+    Returns ``True`` on success (caller marks installed).
+    """
+    status = detect_status(svc, state)
+    ui.section(svc.display_name)
+    print(f"  {svc.description}")
+    print(f"  Install method: {svc.install_method}")
+    if svc.default_port:
+        print(f"  Default port:   {svc.default_port}")
+    if svc.source_path:
+        print(f"  Template:       {svc.source_path.name}")
+    print()
+
+    if status.is_installed:
+        ui.info(f"{svc.display_name}: {status.detail}")
+        ui.info(
+            "Already installed. Re-installing via this tool is not currently "
+            "supported — remove it manually first if you want a fresh install."
+        )
+        ui.pause()
+        return False
+
+    port = _resolve_port(svc, cfg, tool_root)
+
+    if not ui.prompt_yes_no(
+        f"Install {svc.display_name}?", default=False
+    ):
+        return False
+
+    if svc.install_method == "docker-compose":
+        ok = compose.install_compose_service(svc, tool_root, cfg, port)
+    elif svc.install_method == "native":
+        ok = _install_native(svc, port, cfg)
+    elif svc.install_method == "distrobox":
+        ok = _install_distrobox(svc, tool_root, cfg)
+    else:
+        ui.error(f"Unknown install method: {svc.install_method}")
+        return False
+
+    if ok and svc.post_install_notes:
+        print()
+        ui.section("Post-install notes")
+        try:
+            rendered = svc.post_install_notes.format(**_template_ctx(cfg, port))
+        except (KeyError, IndexError) as exc:
+            ui.warn(f"Unknown placeholder in {svc.name} post_install_notes: {exc}")
+            rendered = svc.post_install_notes
+        print(rendered.rstrip())
+        print()
+    if ok:
+        ui.pause()
+    return ok
+
+
+def _resolve_port(
+    svc: ServiceTemplate, cfg: dict, tool_root: Path
+) -> int | None:
+    """Determine which port to use for ``svc``, prompting on collision.
+
+    Order: config.toml override > template default. Prompts when collision.
+    """
+    from . import config as config_mod  # local import — avoid cycle at module load
+
+    if svc.default_port is None:
+        return None
+    override = cfg.get("ports", {}).get(svc.name)
+    port = override or svc.default_port
+
+    if detect.port_in_use(port):
+        holder = detect.what_uses_port(port)
+        holder_note = f" (held by: {holder})" if holder else ""
+        ui.warn(f"Port {port} is already in use{holder_note}.")
+        while True:
+            new_port = ui.prompt_port(
+                f"Choose an alternative port for {svc.display_name}",
+                default=port,
+            )
+            if new_port == port or not detect.port_in_use(new_port):
+                port = new_port
+                break
+            ui.warn(f"Port {new_port} is also in use.")
+        config_mod.set_port_override(tool_root, cfg, svc.name, port)
+    return port
+
+
+# -- Native installer --------------------------------------------------------
+#
+# Native-install templates use an array-of-tables schema — see
+# `templates/native/docker.toml` for an example. Each [[native.steps]] entry
+# is either:
+#
+#   { cmd = ["sudo", "apt-get", "install", "-y", "foo"] }
+#
+# (a plain argv command run via subprocess, no shell) or:
+#
+#   { write_file = "/etc/apt/sources.list.d/foo.list",
+#     content = "deb ...\n",
+#     sudo = true }
+#
+# (content piped into `sudo tee` when sudo is true, or written directly with
+# pathlib when false). Substitution context at install time includes
+# {port}, {home}, {architecture}, {ubuntu_codename}, {infra_root}.
+
+
+_NATIVE_STEP_KEYS = {"cmd", "write_file", "content", "sudo"}
+
+
+def _template_ctx(cfg: dict, port: int | None) -> dict:
+    """Shared placeholder context for template substitution.
+
+    Used by native steps, distrobox create_args, and post_install_notes so
+    every template sees the same keys in the same way.
+    """
+    return {
+        "port": port if port is not None else "",
+        "home": str(Path.home()),
+        "architecture": detect.dpkg_architecture() or "",
+        "ubuntu_codename": detect.ubuntu_codename() or "",
+        "infra_root": str(utils.expand_path(cfg["host"]["infra_root"])),
+    }
+
+
+def _install_native(svc: ServiceTemplate, port: int | None, cfg: dict) -> bool:
+    steps = svc.native.get("steps", [])
+    if not steps:
+        ui.error(f"Template for {svc.name} has no native.steps defined.")
+        return False
+
+    ctx = _template_ctx(cfg, port)
+
+    for i, step in enumerate(steps, start=1):
+        label = f"{svc.name} step {i}"
+        if not isinstance(step, dict):
+            ui.error(
+                f"Template for {svc.name}: step {i} is not a table. "
+                f"The native-step schema is [[native.steps]] with cmd=[…] or "
+                f"write_file=… entries — see any template for an example."
+            )
+            return False
+        unknown = set(step.keys()) - _NATIVE_STEP_KEYS
+        if unknown:
+            ui.error(f"Template {label} has unknown step keys: {sorted(unknown)}")
+            return False
+        if not _execute_native_step(step, ctx, label=label):
+            return False
+    return True
+
+
+def _execute_native_step(step: dict, ctx: dict, *, label: str) -> bool:
+    """Execute one [[native.steps]] entry. Returns True on success."""
+    if "cmd" in step:
+        raw = step["cmd"]
+        if not isinstance(raw, list) or not all(isinstance(a, str) for a in raw):
+            ui.error(f"Template {label}: cmd must be a list of strings.")
+            return False
+        cmd = [arg.format(**ctx) for arg in raw]
+        ui.info(f"Running: {' '.join(cmd)}")
+        try:
+            utils.run(cmd, capture=False)
+        except utils.CommandError as exc:
+            ui.error(str(exc))
+            return False
+        return True
+
+    if "write_file" in step:
+        path = Path(str(step["write_file"]).format(**ctx))
+        content = str(step.get("content", "")).format(**ctx)
+        use_sudo = bool(step.get("sudo", False))
+        ui.info(f"Writing {path}{' (via sudo)' if use_sudo else ''}")
+        return _write_file_step(path, content, use_sudo=use_sudo)
+
+    ui.error(f"Template {label} has no 'cmd' or 'write_file' — unknown step type.")
+    return False
+
+
+def _write_file_step(path: Path, content: str, *, use_sudo: bool) -> bool:
+    """Write ``content`` to ``path``. Uses ``sudo tee`` when ``use_sudo`` is set."""
+    if use_sudo:
+        import subprocess
+
+        tee = subprocess.Popen(
+            ["sudo", "tee", str(path)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+        )
+        assert tee.stdin is not None
+        try:
+            tee.stdin.write(content.encode("utf-8"))
+            tee.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc = tee.wait()
+        if rc != 0:
+            ui.error(f"sudo tee {path} exited {rc}.")
+            return False
+    else:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        except OSError as exc:
+            ui.error(f"Cannot write {path}: {exc}")
+            return False
+    return True
+
+
+# -- Distrobox installer -----------------------------------------------------
+
+
+def _ensure_distrobox_prereqs(tool_root: Path, cfg: dict) -> bool:
+    """Ensure distrobox + a container runtime are on PATH; offer to install if not.
+
+    Returns True if the prereqs are satisfied (already or after install), False
+    if the user declined or the install failed. Reuses the native template at
+    ``templates/native/distrobox.toml`` so the apt-get steps live in exactly
+    one place.
+    """
+    have_distrobox = utils.which("distrobox") is not None
+    have_runtime = utils.which("podman") is not None or utils.which("docker") is not None
+    if have_distrobox and have_runtime:
+        return True
+
+    missing = []
+    if not have_distrobox:
+        missing.append("distrobox")
+    if not have_runtime:
+        missing.append("a container runtime (podman/docker)")
+    ui.warn(f"Missing prereq: {', '.join(missing)}.")
+
+    template_path = tool_root / "templates" / "native" / "distrobox.toml"
+    if not template_path.exists():
+        ui.error(
+            f"Cannot auto-install — expected template not found: {template_path}\n"
+            "Install manually:  sudo apt install -y distrobox podman"
+        )
+        return False
+
+    if not ui.prompt_yes_no(
+        "Install distrobox + podman now via apt (sudo required)?", default=True
+    ):
+        ui.info("Skipped. Install manually:  sudo apt install -y distrobox podman")
+        return False
+
+    try:
+        prereq = _parse_template(template_path)
+    except (tomllib.TOMLDecodeError, KeyError, ValueError) as exc:
+        ui.error(f"Cannot load {template_path.name}: {exc}")
+        return False
+    if not _install_native(prereq, None, cfg):
+        ui.error("distrobox prereq install failed.")
+        return False
+
+    if utils.which("distrobox") is None:
+        ui.error("distrobox still not on PATH after install — check apt output above.")
+        return False
+    return True
+
+
+def _install_distrobox(svc: ServiceTemplate, tool_root: Path, cfg: dict) -> bool:
+    d = svc.distrobox
+    name = d.get("container_name")
+    image = d.get("image")
+    if not name or not image:
+        ui.error(f"Template for {svc.name} is missing distrobox.container_name or image.")
+        return False
+
+    if not _ensure_distrobox_prereqs(tool_root, cfg):
+        return False
+
+    ctx = _template_ctx(cfg, port=None)
+    create_args = d.get("create_args", [])
+    resolved_args = [arg.format(**ctx) for arg in create_args]
+
+    # Pre-create any host-side source dirs for --volume HOST:CONTAINER mounts.
+    # Without this, podman auto-creates missing host paths as root, which
+    # later blocks the user from dropping model files in without sudo.
+    for host_path in _extract_volume_host_paths(resolved_args):
+        try:
+            host_path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            ui.error(f"Cannot create volume source dir {host_path}: {exc}")
+            return False
+
+    cmd = ["distrobox", "create", "--name", name, "--image", image, *resolved_args]
+    ui.info(f"Running: {' '.join(cmd)}")
+    try:
+        utils.run(cmd, capture=False)
+    except utils.CommandError as exc:
+        ui.error(str(exc))
+        return False
+    return True
+
+
+def _extract_volume_host_paths(args: list[str]) -> list[Path]:
+    """Pull the HOST side out of every ``--volume HOST:CONTAINER`` pair in argv."""
+    hosts: list[Path] = []
+    for i, arg in enumerate(args):
+        if i == 0 or args[i - 1] not in ("--volume", "-v"):
+            continue
+        host, _, container = arg.partition(":")
+        if not host or not container:
+            continue
+        hosts.append(Path(host))
+    return hosts

@@ -1,0 +1,55 @@
+name = "comfyui"
+display_name = "ComfyUI"
+category = "AI / Inference"
+description = "Image/video generation (node-graph UI) via kyuz0 ROCm container"
+install_method = "distrobox"
+default_port = 8188
+detect_distrobox = "comfyui"
+
+post_install_notes = """
+The container is created but ComfyUI needs to be started inside it.
+
+Enter the container:
+  distrobox enter comfyui
+
+Inside the container, the image provides a pre-configured launcher alias:
+  start_comfy_ui
+
+That runs ComfyUI with the flags the maintainer recommends for Strix Halo
+(--bf16-vae, --disable-mmap, --cache-none). The server listens on
+0.0.0.0:{port} by default — reach it from the host at:
+  http://localhost:{port}/
+
+Models directory
+----------------
+ComfyUI's models directory inside the container (/opt/ComfyUI/models) is
+bind-mounted to the host at:
+  {infra_root}/models/comfyui/
+
+Drop files into the matching subdirs on the host — ComfyUI picks them up
+with no restart needed for new files, a restart for new subdirs:
+  {infra_root}/models/comfyui/checkpoints/
+  {infra_root}/models/comfyui/loras/
+  {infra_root}/models/comfyui/vae/
+  {infra_root}/models/comfyui/controlnet/
+  {infra_root}/models/comfyui/clip/
+  {infra_root}/models/comfyui/clip_vision/
+  {infra_root}/models/comfyui/upscale_models/
+  {infra_root}/models/comfyui/embeddings/
+
+Other AI services get their own subdir under {infra_root}/models/ — each
+service owns its directory layout. Symlink between them if you want to
+share a large checkpoint across services.
+
+Upstream: https://github.com/kyuz0/amd-strix-halo-comfyui-toolboxes
+"""
+
+[distrobox]
+container_name = "comfyui"
+image = "docker.io/kyuz0/amd-strix-halo-comfyui:latest"
+create_args = [
+  "--home", "{infra_root}/data/comfyui",
+  "--volume", "{infra_root}/models/comfyui:/opt/ComfyUI/models",
+  "--additional-flags",
+  "--device=/dev/kfd --device=/dev/dri --group-add=video --group-add=render --security-opt=seccomp=unconfined",
+]

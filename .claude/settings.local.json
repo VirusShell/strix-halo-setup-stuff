@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:docs.docker.com)",
+      "WebFetch(domain:download.docker.com)",
+      "WebFetch(domain:tailscale.com)",
+      "WebFetch(domain:pkgs.tailscale.com)",
+      "WebFetch(domain:doc.traefik.io)",
+      "WebFetch(domain:hub.docker.com)",
+      "WebFetch(domain:docs.portainer.io)",
+      "WebFetch(domain:lemonade-server.ai)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "WebFetch(domain:docs.anythingllm.com)",
+      "WebFetch(domain:docs.n8n.io)",
+      "WebFetch(domain:learn.netdata.cloud)",
+      "WebFetch(domain:cockpit-project.org)",
+      "WebSearch"
+    ],
+    "ask": [
+      "WebSearch"
+    ]
+  }
+}

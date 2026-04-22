@@ -1,0 +1,46 @@
+name = "n8n"
+display_name = "n8n"
+category = "Knowledge & Automation"
+description = "Workflow automation with visual editor and 400+ integrations"
+install_method = "docker-compose"
+default_port = 5678
+detect_container = "n8n"
+
+post_install_notes = """
+Open: http://localhost:{port}/
+
+On first load you'll create the instance owner account. Workflow data is
+persisted in the 'n8n_data' volume (SQLite by default — swap for Postgres
+in production by editing the compose file).
+
+Env vars to adjust for non-localhost access:
+  - N8N_HOST       → the hostname users will browse to (tailnet name, FQDN)
+  - WEBHOOK_URL    → public URL for incoming webhooks (must match N8N_HOST)
+  - N8N_PROTOCOL   → 'https' when behind Traefik with TLS
+
+If you put n8n behind Traefik, leave N8N_HOST='localhost' and WEBHOOK_URL
+pointing at your external hostname — Traefik handles the routing.
+"""
+
+[docker_compose]
+filename = "docker-compose.yml"
+body = '''
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: n8n
+    restart: unless-stopped
+    ports:
+      - "{port}:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:{port}/
+      - GENERIC_TIMEZONE=UTC
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  n8n_data:
+'''

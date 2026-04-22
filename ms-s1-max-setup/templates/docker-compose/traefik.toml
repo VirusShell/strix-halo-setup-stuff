@@ -1,0 +1,47 @@
+name = "traefik"
+display_name = "Traefik"
+category = "Infrastructure"
+description = "Reverse proxy (useful once you run multiple web-facing services)"
+install_method = "docker-compose"
+default_port = 8080  # dashboard port — overridable. 80/443 are not overridden.
+detect_container = "traefik"
+
+post_install_notes = """
+Dashboard: http://localhost:{port}/dashboard/
+
+This compose file runs Traefik in insecure-API mode — fine for a local
+private machine, NOT for anything exposed to the internet. For production
+use, replace '--api.insecure=true' with a basic-auth middleware.
+
+Ports 80 and 443 are bound on the host. If another service already uses
+them (nginx, apache, another Traefik), stop that first — this template
+does not remap 80/443 because doing so would defeat the point.
+
+To have another Docker service routed through Traefik, add labels like:
+  labels:
+    - "traefik.enable=true"
+    - "traefik.http.routers.<name>.rule=Host(`<hostname>`)"
+    - "traefik.http.services.<name>.loadbalancer.server.port=<svc_port>"
+"""
+
+[docker_compose]
+filename = "docker-compose.yml"
+body = '''
+services:
+  traefik:
+    image: traefik:v3.1
+    container_name: traefik
+    restart: unless-stopped
+    command:
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "{port}:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+'''

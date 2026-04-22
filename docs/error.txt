@@ -1,0 +1,49 @@
+Host Configuration
+──────────────────
+
+ [i]   1. BIOS Check             Verify settings match recommendations
+       2. Kernel Parameters      IOMMU, TTM memory allocation
+       3. Headless Setup         Disable GUI, remove desktop bloat
+       4. Directory Structure    Create infrastructure directories
+       5. User Groups            Docker, render, video group membership
+       b. Back                   
+
+Select: 2       
+Kernel Parameters
+─────────────────
+Current GRUB_CMDLINE_LINUX_DEFAULT:
+  quiet splash ttm.pages_limit=32768000 ttm.page_pool_size=32768000
+
+Proposed:
+  quiet splash ttm.pages_limit=32768000 amd_iommu=off
+
+  Added:    amd_iommu=off
+  Removed:  ttm.page_pool_size=32768000
+  [i] 'ttm.page_pool_size' is redundant with ttm.pages_limit; removing.
+
+Apply this change? [y/N] y
+Traceback (most recent call last):
+  File "/home/vir/Downloads/ms-s1-max-setup/./setup.py", line 295, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/home/vir/Downloads/ms-s1-max-setup/./setup.py", line 287, in main
+    return main_menu(TOOL_ROOT)
+  File "/home/vir/Downloads/ms-s1-max-setup/./setup.py", line 247, in main_menu
+    cfg, state = handler(tool_root, cfg, state)
+                 ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/vir/Downloads/ms-s1-max-setup/./setup.py", line 91, in run_host_menu
+    if host_mod.configure_kernel_params(tool_root, cfg):
+       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "/home/vir/Downloads/ms-s1-max-setup/lib/host.py", line 324, in configure_kernel_params
+    backup = utils.backup_file(GRUB_DEFAULT_PATH)
+  File "/home/vir/Downloads/ms-s1-max-setup/lib/utils.py", line 46, in backup_file
+    shutil.copy2(path, backup)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/shutil.py", line 468, in copy2
+    copyfile(src, dst, follow_symlinks=follow_symlinks)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/shutil.py", line 262, in copyfile
+    with open(dst, 'wb') as fdst:
+         ~~~~^^^^^^^^^^^
+PermissionError: [Errno 13] Permission denied: '/etc/default/grub.bak.20260420T194706'
+

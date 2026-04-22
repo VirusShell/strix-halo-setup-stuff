@@ -1,0 +1,60 @@
+name = "docker"
+display_name = "Docker Engine"
+category = "Infrastructure"
+description = "Container runtime (docker + compose plugin)"
+install_method = "native"
+
+detect_systemd_unit = "docker.service"
+
+post_install_notes = """
+- Add your user to the 'docker' group (Host → User Groups) to run docker
+  without sudo. Log out and back in for group membership to take effect.
+- 'docker compose' is the v2 plugin — the standalone 'docker-compose' (v1)
+  is deprecated.
+- Verify install:  docker run --rm hello-world
+"""
+
+# Substitution variables available in cmd/write_file entries:
+#   {architecture}      — e.g. "amd64"
+#   {ubuntu_codename}   — e.g. "noble" (24.04), "oracular" (25.10)
+#   {home}, {port}, {infra_root}
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "update"]
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "install", "-y", "ca-certificates", "curl"]
+
+[[native.steps]]
+cmd = ["sudo", "install", "-m", "0755", "-d", "/etc/apt/keyrings"]
+
+# Download the GPG key directly to its final path. sudo on curl writes the
+# output as root — no intermediate /tmp file, no pipe into tee.
+[[native.steps]]
+cmd = [
+  "sudo", "curl", "-fsSL",
+  "https://download.docker.com/linux/ubuntu/gpg",
+  "-o", "/etc/apt/keyrings/docker.asc",
+]
+
+[[native.steps]]
+cmd = ["sudo", "chmod", "a+r", "/etc/apt/keyrings/docker.asc"]
+
+# Write the apt sources list directly. Substitution happens in Python before
+# any shell sees the content, so no $(...) subshells, no nested quoting.
+[[native.steps]]
+write_file = "/etc/apt/sources.list.d/docker.list"
+sudo = true
+content = """\
+deb [arch={architecture} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {ubuntu_codename} stable
+"""
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "update"]
+
+[[native.steps]]
+cmd = [
+  "sudo", "apt-get", "install", "-y",
+  "docker-ce", "docker-ce-cli", "containerd.io",
+  "docker-buildx-plugin", "docker-compose-plugin",
+]

@@ -1,0 +1,41 @@
+name = "lemonade"
+display_name = "Lemonade Server"
+category = "AI / Inference"
+description = "Local LLM server with GPU+NPU hybrid inference and web UI"
+install_method = "native"
+default_port = 13305
+
+detect_systemd_unit = "lemonade-server.service"
+
+post_install_notes = """
+Default port: 13305 (web UI and API).
+
+Start the server:
+  sudo systemctl enable --now lemonade-server
+Verify:
+  systemctl status lemonade-server
+  lemonade status
+Web UI:
+  http://localhost:13305
+
+Because the PPA ships a systemd unit, the server auto-starts on boot once
+enabled, and 'sudo apt-get upgrade' will pull future releases.
+
+NPU support
+-----------
+This install gives you Lemonade with GPU inference. NPU acceleration uses
+a separate runtime called FastFlowLM with its own kernel and firmware
+requirements (kernel 7.0+, in-tree AMDXDNA, linux-firmware 20260221+).
+Lemonade auto-detects FastFlowLM at startup — install it separately when
+your stack is ready. See docs/fastflowlm.md in this tool directory for
+the full picture (requirements, install order, licensing notes).
+"""
+
+[[native.steps]]
+cmd = ["sudo", "add-apt-repository", "-y", "ppa:lemonade-team/stable"]
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "update"]
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "install", "-y", "lemonade-server"]

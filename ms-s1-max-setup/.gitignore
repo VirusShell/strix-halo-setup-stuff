@@ -1,0 +1,23 @@
+# Tool state — user-specific, generated on first run
+state.toml
+config.toml
+
+# Timestamped backups of any file the tool modifies.
+backups/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

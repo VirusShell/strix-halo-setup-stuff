@@ -1,0 +1,38 @@
+name = "portainer"
+display_name = "Portainer"
+category = "Infrastructure"
+description = "Web UI for managing Docker containers, volumes, and networks"
+install_method = "docker-compose"
+default_port = 9443
+detect_container = "portainer"
+
+post_install_notes = """
+Open: https://localhost:{port}/
+(HTTPS, self-signed cert — browser will warn on first visit.)
+
+On first load you'll be asked to create an admin user. Do this promptly:
+Portainer refuses to let you set up the admin account if more than a few
+minutes elapse between start and first visit (security feature).
+
+The compose file mounts /var/run/docker.sock — this grants Portainer full
+control of the Docker daemon. That's the intended behavior for a single-node
+setup.
+"""
+
+[docker_compose]
+filename = "docker-compose.yml"
+body = '''
+services:
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: portainer
+    restart: unless-stopped
+    ports:
+      - "{port}:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+
+volumes:
+  portainer_data:
+'''

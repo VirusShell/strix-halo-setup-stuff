@@ -1,0 +1,45 @@
+name = "tailscale"
+display_name = "Tailscale"
+category = "Infrastructure"
+description = "Mesh VPN for secure remote access"
+install_method = "native"
+
+detect_systemd_unit = "tailscaled.service"
+
+post_install_notes = """
+- Tailscale is installed but NOT authenticated. Run 'sudo tailscale up'
+  when you're ready to connect the machine to your tailnet — that command
+  will either open a browser or print an auth URL.
+- By default Tailscale uses 41641/udp for peer connections; there is no
+  web port to configure via this tool.
+- Installed via the official apt repo, so 'sudo apt-get upgrade' will
+  pull future updates.
+"""
+
+# Substitution variables:
+#   {ubuntu_codename}   — e.g. "noble", "oracular"
+
+[[native.steps]]
+cmd = ["sudo", "mkdir", "-p", "--mode=0755", "/usr/share/keyrings"]
+
+# Binary keyring served directly at the URL — download to its final path.
+[[native.steps]]
+cmd = [
+  "sudo", "curl", "-fsSL",
+  "https://pkgs.tailscale.com/stable/ubuntu/{ubuntu_codename}.noarmor.gpg",
+  "-o", "/usr/share/keyrings/tailscale-archive-keyring.gpg",
+]
+
+# Source list file is served pre-formatted by Tailscale — same pattern.
+[[native.steps]]
+cmd = [
+  "sudo", "curl", "-fsSL",
+  "https://pkgs.tailscale.com/stable/ubuntu/{ubuntu_codename}.tailscale-keyring.list",
+  "-o", "/etc/apt/sources.list.d/tailscale.list",
+]
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "update"]
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "install", "-y", "tailscale"]
