@@ -17,3 +17,6 @@ ms-s1-max-setup/backups/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Other
+kyuz0-comfyui-toolboxes

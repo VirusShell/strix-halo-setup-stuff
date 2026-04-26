@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from lib.host import (  # noqa: E402
     TARGET_TTM_PAGES_LIMIT_MIN,
+    audit_iommu_params,
     extract_cmdline_default,
     merge_kernel_params,
     parse_cmdline_tokens,
@@ -132,15 +133,19 @@ class MergeKernelParamsTests(unittest.TestCase):
 
     # -- amd_iommu / iommu rules -----------------------------------------
 
-    def test_amd_iommu_off_removed_for_npu(self):
-        """amd_iommu=off breaks the NPU and must be removed with a note."""
+    def test_amd_iommu_off_preserved_by_merge(self):
+        """amd_iommu=off is preserved by merge — IOMMU audit handles it separately."""
         r = merge_kernel_params(f"quiet amd_iommu=off ttm.pages_limit={TARGET_TTM_PAGES_LIMIT_MIN}")
         out = parse_cmdline_tokens(r.new_cmdline)
-        self.assertNotIn("amd_iommu=off", out)
-        self.assertIn("amd_iommu=off", r.removed)
-        # Note must mention NPU so the user sees the reasoning.
-        self.assertTrue(any("NPU" in n for n in r.notes),
-                        f"expected NPU note, got: {r.notes}")
+        self.assertIn("amd_iommu=off", out)
+        self.assertNotIn("amd_iommu=off", r.removed)
+
+    def test_iommu_off_preserved_by_merge(self):
+        """iommu=off is preserved by merge — IOMMU audit handles it separately."""
+        r = merge_kernel_params(f"quiet iommu=off ttm.pages_limit={TARGET_TTM_PAGES_LIMIT_MIN}")
+        out = parse_cmdline_tokens(r.new_cmdline)
+        self.assertIn("iommu=off", out)
+        self.assertNotIn("iommu=off", r.removed)
 
     def test_amd_iommu_on_preserved(self):
         """Explicit amd_iommu=on is a user choice that doesn't disable IOMMU."""
@@ -254,9 +259,8 @@ class RewriteGrubTextTests(unittest.TestCase):
         out = rewrite_grub_text(original, 'needs "quote"')
         self.assertIn(r'GRUB_CMDLINE_LINUX_DEFAULT="needs \"quote\""', out)
 
-    def test_roundtrip_realistic_removes_amd_iommu_off(self):
-        """User carries over amd_iommu=off from a prior tool version — it should
-        be removed on next run and the file rewritten cleanly."""
+    def test_roundtrip_preserves_amd_iommu_off(self):
+        """amd_iommu=off is preserved by merge — IOMMU audit is a separate step."""
         original = (
             "# /etc/default/grub\n"
             "GRUB_DEFAULT=0\n"
@@ -272,7 +276,7 @@ class RewriteGrubTextTests(unittest.TestCase):
         out_tokens = parse_cmdline_tokens(new_value)
         self.assertIn("quiet", out_tokens)
         self.assertIn("splash", out_tokens)
-        self.assertNotIn("amd_iommu=off", out_tokens)
+        self.assertIn("amd_iommu=off", out_tokens)
         self.assertIn(f"ttm.pages_limit={TARGET_TTM_PAGES_LIMIT_MIN}", out_tokens)
 
     def test_roundtrip_iommu_pt_user_preserved(self):
@@ -288,6 +292,59 @@ class RewriteGrubTextTests(unittest.TestCase):
         self.assertIn("iommu=pt", out_tokens)
         self.assertNotIn("amdgpu.gttsize=65536", out_tokens)
         self.assertIn(f"ttm.pages_limit={TARGET_TTM_PAGES_LIMIT_MIN}", out_tokens)
+
+
+# -- audit_iommu_params -------------------------------------------------------
+
+
+class IommuAuditTests(unittest.TestCase):
+
+    def test_no_iommu_params(self):
+        self.assertEqual(audit_iommu_params("quiet splash"), [])
+
+    def test_amd_iommu_off_is_critical(self):
+        findings = audit_iommu_params("quiet amd_iommu=off")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].token, "amd_iommu=off")
+        self.assertEqual(findings[0].severity, "critical")
+
+    def test_iommu_off_is_critical(self):
+        findings = audit_iommu_params("quiet iommu=off")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].token, "iommu=off")
+        self.assertEqual(findings[0].severity, "critical")
+
+    def test_both_off_yields_two_findings(self):
+        findings = audit_iommu_params("amd_iommu=off iommu=off")
+        self.assertEqual(len(findings), 2)
+        self.assertTrue(all(f.severity == "critical" for f in findings))
+
+    def test_iommu_pt_no_finding(self):
+        """iommu=pt is a valid value and should not be flagged."""
+        self.assertEqual(audit_iommu_params("iommu=pt"), [])
+
+    def test_amd_iommu_force_isolation_no_finding(self):
+        self.assertEqual(audit_iommu_params("amd_iommu=force_isolation"), [])
+
+    def test_amd_iommu_invalid_value(self):
+        findings = audit_iommu_params("amd_iommu=garbage")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].severity, "invalid")
+
+    def test_iommu_invalid_value(self):
+        findings = audit_iommu_params("iommu=garbage")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].severity, "invalid")
+
+    def test_bare_iommu_without_value_ignored(self):
+        """Bare 'iommu' with no =value is not audited (no-op in kernel)."""
+        self.assertEqual(audit_iommu_params("iommu"), [])
+
+    def test_mixed_valid_and_invalid(self):
+        findings = audit_iommu_params("iommu=pt amd_iommu=off")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].token, "amd_iommu=off")
+        self.assertEqual(findings[0].severity, "critical")
 
 
 if __name__ == "__main__":  # pragma: no cover

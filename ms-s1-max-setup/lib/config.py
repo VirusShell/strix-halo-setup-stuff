@@ -26,6 +26,7 @@ __all__ = [
     "load_state",
     "save_state",
     "mark_installed",
+    "unmark_installed",
     "mark_host_done",
     "set_reboot_pending",
     "set_port_override",
@@ -33,7 +34,7 @@ __all__ = [
 ]
 
 
-TOOL_VERSION = "0.3.0"
+TOOL_VERSION = "0.9.0"
 
 CONFIG_FILENAME = "config.toml"
 STATE_FILENAME = "state.toml"
@@ -47,9 +48,15 @@ def default_config() -> dict:
         "tool": {"version": TOOL_VERSION},
         "host": {
             "mode": "headless",
-            "infra_root": "~/ai-stack",
+            "infra_root": "/srv/ai-stack",
+            "group": "ai-stack",
         },
         "ports": {},
+        "logging": {
+            "enabled": True,
+            "verbose": False,
+            "keep_last": 10,
+        },
     }
 
 
@@ -68,7 +75,9 @@ def load_config(tool_root: Path) -> dict:
     """Read ``config.toml``, merging in any missing defaults."""
     path = Path(tool_root) / CONFIG_FILENAME
     data = _read_toml(path) if path.exists() else {}
-    return _deep_merge(default_config(), data)
+    cfg = _deep_merge(default_config(), data)
+    cfg["tool"]["version"] = TOOL_VERSION
+    return cfg
 
 
 def load_state(tool_root: Path) -> dict:
@@ -84,11 +93,18 @@ def load_or_init(tool_root: Path) -> tuple[dict, dict, bool]:
     ``first_run`` is ``True`` when ``state.toml`` did not exist and this call
     has just created defaults in memory (the caller is expected to collect
     onboarding answers before writing it out).
+
+    If ``config.toml`` is missing but ``state.toml`` exists (not a first
+    run), defaults are written to disk immediately so the file is always
+    present after this call.
     """
     tool_root = Path(tool_root)
     first_run = not (tool_root / STATE_FILENAME).exists()
+    config_missing = not (tool_root / CONFIG_FILENAME).exists()
     cfg = load_config(tool_root)
     state = load_state(tool_root)
+    if config_missing and not first_run:
+        save_config(tool_root, cfg)
     return cfg, state, first_run
 
 
@@ -128,6 +144,13 @@ def _state_header() -> str:
 
 def mark_installed(tool_root: Path, state: dict, service_name: str) -> dict:
     state.setdefault("installed", {})[service_name] = utils.iso_date()
+    save_state(tool_root, state)
+    return state
+
+
+def unmark_installed(tool_root: Path, state: dict, service_name: str) -> dict:
+    """Remove a service from the installed registry."""
+    state.get("installed", {}).pop(service_name, None)
     save_state(tool_root, state)
     return state
 

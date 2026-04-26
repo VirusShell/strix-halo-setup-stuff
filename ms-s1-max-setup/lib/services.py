@@ -15,12 +15,17 @@ Template schema (per file):
     detect_container = "portainer"       # optional substring for docker ps
     detect_systemd_unit = "cockpit.socket"  # optional
     detect_distrobox = "comfyui"         # optional
+    detect_cmd = "distrobox"             # optional binary on PATH
     post_install_notes = ""              # optional multi-line
+
+    # Template-level variables — merged into the substitution context so
+    # templates can define constants (like a version) in one place:
+    [vars]
+    my_version = "1.2.3"
 
     # For docker-compose:
     [docker_compose]
     filename = "docker-compose.yml"
-    # Body is a literal YAML string; {port} is substituted with the resolved port.
     body = '''
     services:
       portainer:
@@ -28,11 +33,20 @@ Template schema (per file):
     '''
 
     # For native:
-    [native]
-    # Shell-agnostic ordered steps, each a list (argv). Placeholders: {port}
-    steps = [
-      ["sudo", "apt-get", "install", "-y", "cockpit"],
-    ]
+    #   Each [[native.steps]] entry is either { cmd = [...] } or
+    #   { write_file = "...", content = "...", sudo = true/false }.
+    #   Optional modifiers on any step:
+    #     skip_if = ["cmd", ...]   — run cmd; if exit 0, skip this step
+    #     optional = "Prompt?"     — ask the user; skip on decline
+    #     append = true            — append to file instead of overwrite
+    #   Placeholders: {port}, {home}, {architecture}, {ubuntu_codename},
+    #   {infra_root}, plus any keys from [vars].
+    #
+    #   [[native.update_steps]] — same schema as [[native.steps]].
+    #   If present, used instead of the default apt-get upgrade path.
+    #
+    #   [[native.uninstall_steps]] — same schema as [[native.steps]].
+    #   If present, used instead of the default apt-get remove path.
 
     # For distrobox:
     [distrobox]
@@ -64,17 +78,14 @@ class ServiceTemplate:
     detect_container: str | None = None
     detect_systemd_unit: str | None = None
     detect_distrobox: str | None = None
+    detect_cmd: str | None = None
     post_install_notes: str = ""
     docker_compose: dict = field(default_factory=dict)
     native: dict = field(default_factory=dict)
     distrobox: dict = field(default_factory=dict)
+    vars: dict = field(default_factory=dict)
     source_path: Path | None = None
-
-
-@dataclass
-class ServiceStatus:
-    badge: str
-    detail: str
+    menu_index: int | None = None
 
 
 # -- Loading ------------------------------------------------------------------
@@ -120,10 +131,12 @@ def _parse_template(path: Path) -> ServiceTemplate:
         detect_container=data.get("detect_container"),
         detect_systemd_unit=data.get("detect_systemd_unit"),
         detect_distrobox=data.get("detect_distrobox"),
+        detect_cmd=data.get("detect_cmd"),
         post_install_notes=data.get("post_install_notes", ""),
         docker_compose=data.get("docker_compose", {}),
         native=data.get("native", {}),
         distrobox=data.get("distrobox", {}),
+        vars=data.get("vars", {}),
         source_path=path,
     )
 
@@ -160,7 +173,7 @@ def by_index(templates: list[ServiceTemplate], key: str) -> ServiceTemplate | No
     except ValueError:
         return None
     for svc in templates:
-        if getattr(svc, "menu_index", None) == idx:
+        if svc.menu_index == idx:
             return svc
     return None
 
@@ -171,6 +184,7 @@ def by_index(templates: list[ServiceTemplate], key: str) -> ServiceTemplate | No
 @dataclass
 class DetectedStatus:
     is_installed: bool
+    tracked: bool
     badge: str
     detail: str
 
@@ -194,6 +208,9 @@ def detect_status(svc: ServiceTemplate, state: dict) -> DetectedStatus:
     elif svc.detect_distrobox and detect.distrobox_container_exists(svc.detect_distrobox):
         live_running = True
         live_detail = "present (distrobox)"
+    elif svc.detect_cmd and utils.which(svc.detect_cmd) is not None:
+        live_running = True
+        live_detail = f"found on PATH ({svc.detect_cmd})"
 
     is_installed = bool(tracked) or live_running
     if is_installed:
@@ -207,19 +224,35 @@ def detect_status(svc: ServiceTemplate, state: dict) -> DetectedStatus:
     else:
         badge = ui.badge_todo()
         detail = "not installed"
-    return DetectedStatus(is_installed=is_installed, badge=badge, detail=detail)
+    return DetectedStatus(
+        is_installed=is_installed, tracked=bool(tracked), badge=badge, detail=detail,
+    )
 
 
 # -- Installation dispatch ---------------------------------------------------
 
 
 def install_service(
-    svc: ServiceTemplate, tool_root: Path, cfg: dict, state: dict
-) -> bool:
+    svc: ServiceTemplate,
+    tool_root: Path,
+    cfg: dict,
+    state: dict,
+    *,
+    templates: list[ServiceTemplate] | None = None,
+) -> tuple[bool, dict]:
     """Present the confirmation screen and dispatch to the right installer.
 
-    Returns ``True`` on success (caller marks installed).
+    Returns ``(success, state)`` — state may be updated if prereqs were
+    auto-installed (e.g. distrobox for a distrobox-backed service).
+
+    Three paths based on current status:
+
+      A. Not installed → normal install flow.
+      B. Tracked (in state.toml) → action menu (update / redeploy / uninstall).
+      C. Untracked (detected but not in state.toml) → adopt prompt.
     """
+    from . import config as config_mod
+
     status = detect_status(svc, state)
     ui.section(svc.display_name)
     print(f"  {svc.description}")
@@ -232,51 +265,318 @@ def install_service(
 
     if status.is_installed:
         ui.info(f"{svc.display_name}: {status.detail}")
-        ui.info(
-            "Already installed. Re-installing via this tool is not currently "
-            "supported — remove it manually first if you want a fresh install."
-        )
-        ui.pause()
-        return False
+        print()
 
-    port = _resolve_port(svc, cfg, tool_root)
+        # Path C — Untracked: offer to adopt
+        if not status.tracked:
+            ui.info(
+                "This service was detected but is not managed by this tool."
+            )
+            if ui.prompt_yes_no(
+                "Track it? This enables update, redeploy, and uninstall.",
+                default=False,
+            ):
+                state = config_mod.mark_installed(tool_root, state, svc.name)
+                ui.info(f"{svc.display_name} is now tracked.")
+            ui.pause()
+            return False, state
+
+        # Path B — Tracked: action menu
+        action = ui.render_menu(
+            f"{svc.display_name} — Actions",
+            [
+                ("1", "Update", "Pull latest images or packages", None),
+                ("2", "Redeploy", "Remove and reinstall from template", None),
+                ("3", "Uninstall", "Remove the service", None),
+                ("b", "Back", "", None),
+            ],
+            subheader=status.detail,
+        )
+
+        if action in ("b", None):
+            return False, state
+
+        if action == "1":
+            ok = update_service(svc, tool_root, cfg, state)
+            if ok:
+                ui.info(f"{svc.display_name} updated successfully.")
+            ui.pause()
+            return False, state
+
+        if action == "3":
+            if not ui.prompt_yes_no(
+                f"Uninstall {svc.display_name}?", default=False,
+            ):
+                return False, state
+            ok, state = uninstall_service(
+                svc, tool_root, cfg, state, templates=templates,
+            )
+            ui.pause()
+            return False, state
+
+        if action == "2":
+            if not ui.prompt_yes_no(
+                "This will remove and reinstall. "
+                "Data volumes are preserved. Continue?",
+                default=False,
+            ):
+                return False, state
+            ok, state = uninstall_service(
+                svc, tool_root, cfg, state, templates=templates,
+            )
+            if not ok:
+                ui.error("Teardown failed — aborting redeploy.")
+                ui.pause()
+                return False, state
+            is_redeploy = True
+            # Fall through to the install flow below.
+
+    # Path A — Normal install (also reached after successful redeploy teardown)
+    is_redeploy = locals().get("is_redeploy", False)
+    port = _resolve_port(svc, cfg, tool_root, skip_collision_check=is_redeploy)
 
     if not ui.prompt_yes_no(
         f"Install {svc.display_name}?", default=False
     ):
-        return False
+        return False, state
 
     if svc.install_method == "docker-compose":
-        ok = compose.install_compose_service(svc, tool_root, cfg, port)
+        ok, state = compose.install_compose_service(svc, tool_root, cfg, port, state)
     elif svc.install_method == "native":
         ok = _install_native(svc, port, cfg)
     elif svc.install_method == "distrobox":
-        ok = _install_distrobox(svc, tool_root, cfg)
+        ok, state = _install_distrobox(svc, tool_root, cfg, state)
     else:
         ui.error(f"Unknown install method: {svc.install_method}")
-        return False
+        return False, state
 
     if ok and svc.post_install_notes:
         print()
         ui.section("Post-install notes")
         try:
-            rendered = svc.post_install_notes.format(**_template_ctx(cfg, port))
+            rendered = svc.post_install_notes.format(
+                **_template_ctx(cfg, port, svc.vars)
+            )
         except (KeyError, IndexError) as exc:
             ui.warn(f"Unknown placeholder in {svc.name} post_install_notes: {exc}")
             rendered = svc.post_install_notes
         print(rendered.rstrip())
         print()
+    if not ok:
+        ui.error(f"{svc.display_name} installation failed — see output above.")
+    ui.pause()
+    return ok, state
+
+
+# -- Update / uninstall dispatch ---------------------------------------------
+
+
+def update_service(
+    svc: ServiceTemplate,
+    tool_root: Path,
+    cfg: dict,
+    state: dict,
+    *,
+    skip_apt_update: bool = False,
+) -> bool:
+    """Update an installed service in place. Returns True on success."""
+    ui.section(f"Updating {svc.display_name}")
+    if svc.install_method == "docker-compose":
+        return compose.update_compose_service(svc, tool_root, cfg)
+    if svc.install_method == "native":
+        return _update_native(svc, cfg, skip_apt_update=skip_apt_update)
+    if svc.install_method == "distrobox":
+        return _update_distrobox(svc)
+    ui.error(f"Unknown install method: {svc.install_method}")
+    return False
+
+
+def uninstall_service(
+    svc: ServiceTemplate,
+    tool_root: Path,
+    cfg: dict,
+    state: dict,
+    *,
+    templates: list[ServiceTemplate] | None = None,
+) -> tuple[bool, dict]:
+    """Remove a tracked service. Returns ``(success, updated_state)``."""
+    from . import config as config_mod
+
+    ui.section(f"Uninstalling {svc.display_name}")
+
+    if svc.name == "docker" and templates:
+        dependents = _compose_dependents(state, templates)
+        if dependents:
+            names = ", ".join(dependents)
+            ui.warn(
+                f"Docker Engine is required by {len(dependents)} "
+                f"compose-based service(s): {names}"
+            )
+            if not ui.prompt_yes_no("Uninstall Docker anyway?", default=False):
+                return False, state
+
+    if svc.install_method == "docker-compose":
+        remove_data = ui.prompt_yes_no(
+            "Also remove data volumes?", default=False,
+        )
+        ok = compose.uninstall_compose_service(
+            svc, tool_root, cfg, remove_data=remove_data,
+        )
+    elif svc.install_method == "native":
+        ok = _uninstall_native(svc, cfg)
+    elif svc.install_method == "distrobox":
+        ok = _uninstall_distrobox(svc)
+    else:
+        ui.error(f"Unknown install method: {svc.install_method}")
+        return False, state
+
     if ok:
-        ui.pause()
-    return ok
+        state = config_mod.unmark_installed(tool_root, state, svc.name)
+        ui.info(f"{svc.display_name} uninstalled and untracked.")
+    else:
+        ui.error(f"{svc.display_name} uninstall failed — see output above.")
+    return ok, state
+
+
+def _compose_dependents(
+    state: dict, templates: list[ServiceTemplate],
+) -> list[str]:
+    """Return display names of tracked compose services (Docker dependents)."""
+    installed = state.get("installed", {})
+    return [
+        svc.display_name
+        for svc in templates
+        if svc.install_method == "docker-compose" and svc.name in installed
+    ]
+
+
+def _update_native(
+    svc: ServiceTemplate, cfg: dict, *, skip_apt_update: bool = False,
+) -> bool:
+    update_steps = svc.native.get("update_steps", [])
+    if update_steps:
+        ctx = _template_ctx(cfg, port=None, template_vars=svc.vars)
+        return _run_native_steps(svc.name, update_steps, ctx, phase="update")
+
+    packages = svc.native.get("uninstall", {}).get("packages", [])
+    if not packages:
+        ui.warn(
+            f"No package list available for {svc.display_name}. "
+            "Run 'sudo apt-get upgrade' manually."
+        )
+        return False
+    if not skip_apt_update:
+        ui.info("Running apt-get update…")
+        try:
+            utils.run_logged(["sudo", "apt-get", "update"])
+        except utils.CommandError as exc:
+            ui.error(f"apt-get update failed: {exc}")
+            return False
+    ui.info(f"Upgrading: {' '.join(packages)}")
+    try:
+        utils.run_logged(
+            ["sudo", "apt-get", "install", "--only-upgrade", "-y", *packages],
+        )
+    except utils.CommandError as exc:
+        ui.error(f"Upgrade failed: {exc}")
+        return False
+    return True
+
+
+def _update_distrobox(svc: ServiceTemplate) -> bool:
+    name = svc.distrobox.get("container_name")
+    if not name:
+        ui.error(f"Template for {svc.name} is missing distrobox.container_name.")
+        return False
+    ui.info(f"Upgrading distrobox container '{name}'…")
+    try:
+        utils.run_logged(["distrobox", "upgrade", name])
+    except utils.CommandError as exc:
+        ui.error(f"distrobox upgrade failed: {exc}")
+        return False
+    return True
+
+
+def _uninstall_native(svc: ServiceTemplate, cfg: dict | None = None) -> bool:
+    uninstall_steps = svc.native.get("uninstall_steps", [])
+    if uninstall_steps:
+        if cfg is None:
+            ui.error("Bug: _uninstall_native needs cfg for custom uninstall steps.")
+            return False
+        ctx = _template_ctx(cfg, port=None, template_vars=svc.vars)
+        return _run_native_steps(svc.name, uninstall_steps, ctx, phase="uninstall")
+
+    uninstall_cfg = svc.native.get("uninstall", {})
+    packages = uninstall_cfg.get("packages", [])
+    if not packages:
+        ui.warn(
+            f"Automated removal not available for {svc.display_name}."
+        )
+        if svc.source_path:
+            ui.info(f"Check the template at {svc.source_path} for guidance.")
+        return False
+    warn_msg = uninstall_cfg.get("warn")
+    if warn_msg:
+        ui.warn(str(warn_msg))
+        if not ui.prompt_yes_no("Continue?", default=False):
+            return False
+
+    unit = svc.detect_systemd_unit
+    if unit:
+        try:
+            utils.run_sudo(
+                ["systemctl", "disable", "--now", unit], capture=False, check=False,
+            )
+        except utils.CommandError:
+            pass
+
+    ui.info(f"Removing: {' '.join(packages)}")
+    try:
+        utils.run_logged(["sudo", "apt-get", "remove", "-y", *packages])
+    except utils.CommandError as exc:
+        ui.error(f"apt-get remove failed: {exc}")
+        return False
+
+    ui.info("Cleaning up unused dependencies…")
+    try:
+        utils.run_logged(["sudo", "apt-get", "autoremove", "-y"])
+    except utils.CommandError:
+        ui.warn("apt-get autoremove failed — some leftover packages may remain.")
+
+    return True
+
+
+def _uninstall_distrobox(svc: ServiceTemplate) -> bool:
+    name = svc.distrobox.get("container_name")
+    if not name:
+        ui.error(f"Template for {svc.name} is missing distrobox.container_name.")
+        return False
+    ui.info(f"Stopping distrobox container '{name}'…")
+    try:
+        utils.run_logged(["distrobox", "stop", name, "--yes"])
+    except utils.CommandError:
+        pass  # may already be stopped
+    ui.info(f"Removing distrobox container '{name}'…")
+    try:
+        utils.run_logged(["distrobox", "rm", name, "--force"])
+    except utils.CommandError as exc:
+        ui.error(f"distrobox rm failed: {exc}")
+        return False
+    return True
 
 
 def _resolve_port(
-    svc: ServiceTemplate, cfg: dict, tool_root: Path
+    svc: ServiceTemplate,
+    cfg: dict,
+    tool_root: Path,
+    *,
+    skip_collision_check: bool = False,
 ) -> int | None:
     """Determine which port to use for ``svc``, prompting on collision.
 
     Order: config.toml override > template default. Prompts when collision.
+    When ``skip_collision_check`` is True (redeploy), the port-in-use check
+    is skipped — the service we just tore down may still hold the socket.
     """
     from . import config as config_mod  # local import — avoid cycle at module load
 
@@ -285,7 +585,7 @@ def _resolve_port(
     override = cfg.get("ports", {}).get(svc.name)
     port = override or svc.default_port
 
-    if detect.port_in_use(port):
+    if not skip_collision_check and detect.port_in_use(port):
         holder = detect.what_uses_port(port)
         holder_note = f" (held by: {holder})" if holder else ""
         ui.warn(f"Port {port} is already in use{holder_note}.")
@@ -314,29 +614,83 @@ def _resolve_port(
 #
 #   { write_file = "/etc/apt/sources.list.d/foo.list",
 #     content = "deb ...\n",
-#     sudo = true }
+#     sudo = true,
+#     append = true }          # optional: append instead of overwrite
 #
-# (content piped into `sudo tee` when sudo is true, or written directly with
-# pathlib when false). Substitution context at install time includes
-# {port}, {home}, {architecture}, {ubuntu_codename}, {infra_root}.
+# Optional modifiers (on any step type):
+#
+#   skip_if = ["grep", "-q", "pattern", "/etc/file"]
+#       Run this command first; if it exits 0, skip the step silently.
+#
+#   optional = "Set memlock limits?"
+#       Prompt the user; skip the step if they decline.
+#       Checked after skip_if — if already done, the user isn't asked.
+#
+# Substitution context includes {port}, {home}, {architecture},
+# {ubuntu_codename}, {infra_root}, plus any keys from the template's [vars].
 
 
-_NATIVE_STEP_KEYS = {"cmd", "write_file", "content", "sudo"}
+_NATIVE_STEP_KEYS = {"cmd", "write_file", "content", "sudo", "optional", "skip_if", "append"}
 
 
-def _template_ctx(cfg: dict, port: int | None) -> dict:
+def _template_ctx(
+    cfg: dict, port: int | None, template_vars: dict | None = None
+) -> dict:
     """Shared placeholder context for template substitution.
 
     Used by native steps, distrobox create_args, and post_install_notes so
-    every template sees the same keys in the same way.
+    every template sees the same keys in the same way.  Template-level
+    ``[vars]`` are merged last so they can reference the built-in keys but
+    cannot shadow them.  Var values are resolved against the context built
+    so far, so later vars can reference earlier ones (TOML preserves key
+    order).
     """
-    return {
+    ctx = {
         "port": port if port is not None else "",
         "home": str(Path.home()),
         "architecture": detect.dpkg_architecture() or "",
         "ubuntu_codename": detect.ubuntu_codename() or "",
         "infra_root": str(utils.expand_path(cfg["host"]["infra_root"])),
+        "group": cfg["host"].get("group", "ai-stack"),
     }
+    if template_vars:
+        for key, value in template_vars.items():
+            if key not in ctx:
+                ctx[key] = str(value).format(**ctx)
+    return ctx
+
+
+def _run_native_steps(
+    svc_name: str, steps: list, ctx: dict, *, phase: str = "install",
+) -> bool:
+    """Run a list of ``[[native.*]]`` step dicts. Returns True if all succeed."""
+    for i, step in enumerate(steps, start=1):
+        label = f"{svc_name} {phase} step {i}"
+        if not isinstance(step, dict):
+            ui.error(
+                f"Template for {svc_name}: {phase} step {i} is not a table. "
+                f"The native-step schema uses cmd=[…] or write_file=… entries "
+                f"— see any template for an example."
+            )
+            return False
+        unknown = set(step.keys()) - _NATIVE_STEP_KEYS
+        if unknown:
+            ui.error(f"Template {label} has unknown step keys: {sorted(unknown)}")
+            return False
+
+        if _should_skip_step(step, ctx, label=label):
+            continue
+
+        optional_prompt = step.get("optional")
+        if optional_prompt:
+            rendered_prompt = str(optional_prompt).format(**ctx)
+            if not ui.prompt_yes_no(rendered_prompt, default=False):
+                ui.info("Skipped.")
+                continue
+
+        if not _execute_native_step(step, ctx, label=label):
+            return False
+    return True
 
 
 def _install_native(svc: ServiceTemplate, port: int | None, cfg: dict) -> bool:
@@ -344,25 +698,24 @@ def _install_native(svc: ServiceTemplate, port: int | None, cfg: dict) -> bool:
     if not steps:
         ui.error(f"Template for {svc.name} has no native.steps defined.")
         return False
+    ctx = _template_ctx(cfg, port, svc.vars)
+    return _run_native_steps(svc.name, steps, ctx, phase="install")
 
-    ctx = _template_ctx(cfg, port)
 
-    for i, step in enumerate(steps, start=1):
-        label = f"{svc.name} step {i}"
-        if not isinstance(step, dict):
-            ui.error(
-                f"Template for {svc.name}: step {i} is not a table. "
-                f"The native-step schema is [[native.steps]] with cmd=[…] or "
-                f"write_file=… entries — see any template for an example."
-            )
-            return False
-        unknown = set(step.keys()) - _NATIVE_STEP_KEYS
-        if unknown:
-            ui.error(f"Template {label} has unknown step keys: {sorted(unknown)}")
-            return False
-        if not _execute_native_step(step, ctx, label=label):
-            return False
-    return True
+def _should_skip_step(step: dict, ctx: dict, *, label: str) -> bool:
+    """Check the ``skip_if`` guard: if the command exits 0, skip the step."""
+    skip_cmd = step.get("skip_if")
+    if not skip_cmd:
+        return False
+    if not isinstance(skip_cmd, list) or not all(isinstance(a, str) for a in skip_cmd):
+        ui.warn(f"Template {label}: skip_if must be a list of strings — ignoring.")
+        return False
+    resolved = [arg.format(**ctx) for arg in skip_cmd]
+    result = utils.run(resolved, capture=True, check=False)
+    if result.returncode == 0:
+        ui.info(f"{label}: already done — skipping.")
+        return True
+    return False
 
 
 def _execute_native_step(step: dict, ctx: dict, *, label: str) -> bool:
@@ -375,7 +728,7 @@ def _execute_native_step(step: dict, ctx: dict, *, label: str) -> bool:
         cmd = [arg.format(**ctx) for arg in raw]
         ui.info(f"Running: {' '.join(cmd)}")
         try:
-            utils.run(cmd, capture=False)
+            utils.run_logged(cmd)
         except utils.CommandError as exc:
             ui.error(str(exc))
             return False
@@ -385,37 +738,30 @@ def _execute_native_step(step: dict, ctx: dict, *, label: str) -> bool:
         path = Path(str(step["write_file"]).format(**ctx))
         content = str(step.get("content", "")).format(**ctx)
         use_sudo = bool(step.get("sudo", False))
-        ui.info(f"Writing {path}{' (via sudo)' if use_sudo else ''}")
-        return _write_file_step(path, content, use_sudo=use_sudo)
+        use_append = bool(step.get("append", False))
+        ui.info(f"{'Appending to' if use_append else 'Writing'} {path}"
+                f"{' (via sudo)' if use_sudo else ''}")
+        return _write_file_step(path, content, use_sudo=use_sudo, append=use_append)
 
     ui.error(f"Template {label} has no 'cmd' or 'write_file' — unknown step type.")
     return False
 
 
-def _write_file_step(path: Path, content: str, *, use_sudo: bool) -> bool:
-    """Write ``content`` to ``path``. Uses ``sudo tee`` when ``use_sudo`` is set."""
+def _write_file_step(
+    path: Path, content: str, *, use_sudo: bool, append: bool = False
+) -> bool:
+    """Write or append ``content`` to ``path``. Uses ``sudo tee`` when ``use_sudo``."""
     if use_sudo:
-        import subprocess
-
-        tee = subprocess.Popen(
-            ["sudo", "tee", str(path)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-        )
-        assert tee.stdin is not None
-        try:
-            tee.stdin.write(content.encode("utf-8"))
-            tee.stdin.close()
-        except BrokenPipeError:
-            pass
-        rc = tee.wait()
-        if rc != 0:
-            ui.error(f"sudo tee {path} exited {rc}.")
+        ok = utils.sudo_write_file(path, content, append=append)
+        if not ok:
+            ui.error(f"sudo tee {path} failed.")
             return False
     else:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+            mode = "a" if append else "w"
+            with open(path, mode, encoding="utf-8") as fh:
+                fh.write(content)
         except OSError as exc:
             ui.error(f"Cannot write {path}: {exc}")
             return False
@@ -425,18 +771,20 @@ def _write_file_step(path: Path, content: str, *, use_sudo: bool) -> bool:
 # -- Distrobox installer -----------------------------------------------------
 
 
-def _ensure_distrobox_prereqs(tool_root: Path, cfg: dict) -> bool:
+def _ensure_distrobox_prereqs(
+    tool_root: Path, cfg: dict, state: dict
+) -> tuple[bool, dict]:
     """Ensure distrobox + a container runtime are on PATH; offer to install if not.
 
-    Returns True if the prereqs are satisfied (already or after install), False
-    if the user declined or the install failed. Reuses the native template at
-    ``templates/native/distrobox.toml`` so the apt-get steps live in exactly
-    one place.
+    Returns ``(ok, state)``. State is updated when the prereq install succeeds
+    so that distrobox is tracked in ``state.toml``.
     """
+    from . import config as config_mod  # local import — avoid cycle at module load
+
     have_distrobox = utils.which("distrobox") is not None
     have_runtime = utils.which("podman") is not None or utils.which("docker") is not None
     if have_distrobox and have_runtime:
-        return True
+        return True, state
 
     missing = []
     if not have_distrobox:
@@ -451,41 +799,48 @@ def _ensure_distrobox_prereqs(tool_root: Path, cfg: dict) -> bool:
             f"Cannot auto-install — expected template not found: {template_path}\n"
             "Install manually:  sudo apt install -y distrobox podman"
         )
-        return False
+        return False, state
 
     if not ui.prompt_yes_no(
         "Install distrobox + podman now via apt (sudo required)?", default=True
     ):
         ui.info("Skipped. Install manually:  sudo apt install -y distrobox podman")
-        return False
+        return False, state
 
     try:
         prereq = _parse_template(template_path)
     except (tomllib.TOMLDecodeError, KeyError, ValueError) as exc:
         ui.error(f"Cannot load {template_path.name}: {exc}")
-        return False
+        return False, state
     if not _install_native(prereq, None, cfg):
         ui.error("distrobox prereq install failed.")
-        return False
+        return False, state
 
     if utils.which("distrobox") is None:
         ui.error("distrobox still not on PATH after install — check apt output above.")
-        return False
-    return True
+        return False, state
+
+    state = config_mod.mark_installed(tool_root, state, "distrobox")
+    ui.info("distrobox marked as installed.")
+    return True, state
 
 
-def _install_distrobox(svc: ServiceTemplate, tool_root: Path, cfg: dict) -> bool:
+def _install_distrobox(
+    svc: ServiceTemplate, tool_root: Path, cfg: dict, state: dict
+) -> tuple[bool, dict]:
+    """Install a distrobox-backed service. Returns ``(ok, state)``."""
     d = svc.distrobox
     name = d.get("container_name")
     image = d.get("image")
     if not name or not image:
         ui.error(f"Template for {svc.name} is missing distrobox.container_name or image.")
-        return False
+        return False, state
 
-    if not _ensure_distrobox_prereqs(tool_root, cfg):
-        return False
+    ok, state = _ensure_distrobox_prereqs(tool_root, cfg, state)
+    if not ok:
+        return False, state
 
-    ctx = _template_ctx(cfg, port=None)
+    ctx = _template_ctx(cfg, port=None, template_vars=svc.vars)
     create_args = d.get("create_args", [])
     resolved_args = [arg.format(**ctx) for arg in create_args]
 
@@ -497,16 +852,16 @@ def _install_distrobox(svc: ServiceTemplate, tool_root: Path, cfg: dict) -> bool
             host_path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             ui.error(f"Cannot create volume source dir {host_path}: {exc}")
-            return False
+            return False, state
 
     cmd = ["distrobox", "create", "--name", name, "--image", image, *resolved_args]
     ui.info(f"Running: {' '.join(cmd)}")
     try:
-        utils.run(cmd, capture=False)
+        utils.run_logged(cmd)
     except utils.CommandError as exc:
         ui.error(str(exc))
-        return False
-    return True
+        return False, state
+    return True, state
 
 
 def _extract_volume_host_paths(args: list[str]) -> list[Path]:

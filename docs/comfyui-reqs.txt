@@ -1,0 +1,84 @@
+**Hardware & OS (confirmed)**
+- MS-S1 MAX — Ryzen AI Max+ 395, Radeon 8060S (gfx1151), 128GB unified memory
+- Ubuntu 26.04 LTS (Resolute Raccoon)
+- Kernel: 7.0.0-14-generic (well above 6.18.4 minimum)
+- Firmware: 20260319 (clear of the blocklisted 20251125)
+- No amdgpu-dkms (using inbox kernel driver — correct for Ryzen APUs)
+- GPU groups: video, render — already configured
+- GPU devices: `/dev/kfd` and `/dev/dri/renderD128` accessible
+
+**ROCm (confirmed)**
+- System ROCm 7.2.1 installed (production release) — useful for `rocminfo`/`rocm-smi` only
+- PyTorch wheels from AMD's gfx1151 index bundle their own ROCm runtime (7.12.0 tech preview) via pip packages (`rocm-sdk-core`, `rocm-sdk-libraries-gfx1151`)
+- System ROCm and wheel ROCm are independent — no conflict
+
+**Python & PyTorch (confirmed from AMD's live index)**
+- System Python: 3.14.4 — too new, no PyTorch wheels available
+- Target: Python 3.13 via `uv` (cp313 wheels confirmed on AMD index)
+- Latest wheel: `torch-2.10.0+rocm7.12.0-cp313-cp313-linux_x86_64.whl`
+- Index: `https://repo.amd.com/rocm/whl/gfx1151/`
+- No portable build for Linux — manual install with venv is the standard approach
+
+**Tools needed**
+- `uv` — not yet installed, needed for Python 3.13 venv creation
+- `git` — should be available via apt
+
+**Directory structure**
+```
+~/comfyui/
+├── ComfyUI/              # git clone
+│   ├── custom_nodes/     # all nodes live here
+│   ├── models/           # symlink → ~/comfyui/models/
+│   ├── output/           # symlink → ~/comfyui/output/
+│   ├── input/            # symlink → ~/comfyui/input/
+│   └── user/             # workflows, settings
+├── models/               # actual model storage
+├── output/               # generated files
+├── input/                # input files
+├── venvs/
+│   └── comfyui/          # Python 3.13 + PyTorch gfx1151
+├── snapshots/            # tar-based rollback snapshots
+├── scripts/              # start-comfyui.sh, env-vars.sh, snapshot.sh
+└── logs/
+```
+
+**Environment variables (by consensus level)**
+- `HSA_ENABLE_SDMA=0` — strong consensus, fixes VAE artifacts
+- `HIP_VISIBLE_DEVICES=0` — strong consensus, targets iGPU
+- `PYTORCH_HIP_ALLOC_CONF="expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512"` — strong consensus, exact values vary slightly
+- `HSA_OVERRIDE_GFX_VERSION=11.5.1` — conflicting; likely NOT needed with native gfx1151 wheels, test without first
+- `MIOPEN_USER_DB_PATH=~/.config/miopen/` — cache for compiled GPU kernels
+
+**Launch flags (by consensus level)**
+- `--disable-mmap` — strong consensus, critical for gfx1151
+- `--use-pytorch-cross-attention` — strong consensus, no xformers on AMD
+- `--listen 0.0.0.0` — for remote access from your network
+- `--bf16-vae` vs `--fp32-vae` — conflicting, test both
+- `--highvram` vs `--cache-none` — conflicting, test both
+
+**Custom node migration plan**
+1. Migration analyzer script already run — report generated
+2. 71 of 84 nodes installable via cm-cli (26 git + 45 Manager-tracked)
+3. 11 manual copy (your personal nodes + a few untracked public ones)
+4. 2 confirmed broken on AMD: nunchaku, GIMM-VFI
+5. 1 needs swap: comfyui-rmbg (onnxruntime-gpu → onnxruntime-rocm)
+6. 2 need investigation: bitsandbytes (JoyCaption, Boyonodes)
+7. Use Manager snapshot from Windows + cm-cli restore-snapshot on Linux
+
+**Install sequence**
+1. Install `uv`
+2. Create directory structure
+3. Create Python 3.13 venv via `uv`
+4. Install PyTorch from `repo.amd.com/rocm/whl/gfx1151/`
+5. Run GEMM benchmark to verify hipBLASLt (~25+ TFLOPS = working)
+6. Clone ComfyUI, install requirements
+7. Set up symlinks for models/output/input
+8. Create env-vars.sh and start-comfyui.sh
+9. First launch — verify GPU detection, expect slow MIOpen kernel compilation
+10. Install Manager
+11. Restore nodes via cm-cli + manual copies
+12. Take first tar snapshot after confirming working state
+
+---
+
+Ready to start step 1?

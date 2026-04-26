@@ -5,6 +5,9 @@ config.toml
 # Timestamped backups of any file the tool modifies.
 backups/
 
+# Session logs — generated per run, user-specific.
+logs/
+
 # Python
 __pycache__/
 *.py[cod]

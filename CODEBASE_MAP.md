@@ -1,0 +1,339 @@
+# Codebase Map — ms-s1-max-setup
+
+Last updated: 2026-04-25 | Tool version: 0.9.0
+
+## Project Overview
+
+Interactive CLI setup tool for the Minisforum MS-S1 MAX on Ubuntu. Configures
+host-level settings (kernel params, headless mode, user groups) and installs
+services via Docker Compose, native apt, or distrobox. Python 3.12+, stdlib
+only — no pip, no venv.
+
+## Directory Layout
+
+```
+MS-S1_MAX/                              # Workspace root
+├── TODO.md                             # Backlog: open items and ideas
+├── CODEBASE_MAP.md                     # THIS FILE
+├── docs/                               # Research, plans, guides
+│   ├── ms-s1-max-setup-spec.md         # Original setup spec
+│   ├── service-management-ux-plan.md   # Plan: service action menus + bulk update
+│   ├── comfyui-gfx1151-setup-guide.md  # ComfyUI setup guide
+│   └── ...
+├── research/                           # Research output
+│   ├── fastflowlm-integration-research.md
+│   └── lemonade-protecthome-research.md
+├── archive/                            # Archived analysis files
+│
+└── ms-s1-max-setup/                    # THE TOOL (self-contained)
+    ├── setup.py                        # Entry point + main menu loop
+    ├── config.toml                     # [runtime] User preferences
+    ├── state.toml                      # [runtime] Activity history
+    ├── lib/                            # Core modules
+    │   ├── config.py                   # TOML read/write, state mutations
+    │   ├── ui.py                       # Menus, prompts, ANSI colors, badges
+    │   ├── services.py                 # Template loading, detection, install dispatch
+    │   ├── compose.py                  # Docker Compose service installer
+    │   ├── detect.py                   # Live system inspection (ports, docker, systemd, etc.)
+    │   ├── host.py                     # GRUB params, headless, directories, groups
+    │   ├── utils.py                    # Subprocess wrappers, backup, path helpers
+    │   ├── logger.py                   # Session log file (one per run)
+    │   └── __init__.py                 # (empty)
+    ├── templates/                      # Service definitions (one TOML per service)
+    │   ├── docker-compose/             # Compose-based services
+    │   │   ├── portainer.toml
+    │   │   ├── traefik.toml
+    │   │   ├── n8n.toml
+    │   │   ├── anythingllm.toml
+    │   │   └── netdata.toml
+    │   ├── native/                     # Native-installed services
+    │   │   ├── docker.toml
+    │   │   ├── cockpit.toml
+    │   │   ├── tailscale.toml
+    │   │   ├── lemonade.toml
+    │   │   ├── fastflowlm.toml
+    │   │   ├── comfyui.toml
+    │   │   └── distrobox.toml
+    │   └── distrobox/                  # Distrobox container services (empty)
+    ├── tests/
+    │   └── test_grub.py                # Unit tests for GRUB merge logic
+    ├── docs/
+    │   └── fastflowlm.md
+    ├── backups/                         # [runtime] Auto-created before file overwrites
+    ├── logs/                            # [runtime] Session logs (setup-*.log)
+    ├── CHANGELOG.md
+    ├── README.md
+    └── .gitignore
+```
+
+## Module Responsibilities
+
+### `setup.py` — Entry Point
+
+- `main()` → parse args, configure colors, init logger, enter `main_menu()`
+- `main_menu()` → persistent loop: Host | Services | Status | Settings | Quit
+- `onboarding()` → first-run welcome, writes default config + state
+- Submenu handlers: `run_host_menu()`, `run_services_menu()`, `run_status()`, `run_settings()`, `run_logging_settings()`, `_run_bulk_update()`, `_change_infra_root()`
+- Each handler takes `(tool_root, cfg, state)`, returns `(cfg, state)`
+
+### `lib/config.py` — Configuration Persistence
+
+- **Version**: `TOOL_VERSION = "0.9.0"`
+- **Files**: `config.toml` (user prefs) + `state.toml` (activity log), both inside tool directory
+- **Read**: `load_or_init()` → `(config, state, first_run)`. Deep-merges with defaults.
+- **Write**: Custom TOML emitter (stdlib has no writer). Flat tables only.
+- **State mutations** (each saves to disk immediately):
+  - `mark_installed(tool_root, state, service_name)` → `state["installed"][name] = iso_date`
+  - `unmark_installed(tool_root, state, service_name)` → removes from `state["installed"]`
+  - `mark_host_done(tool_root, state, step)` → `state["host"][step] = iso_date`
+  - `set_reboot_pending(tool_root, state, bool)`
+  - `set_port_override(tool_root, cfg, service_name, port)`
+  - `reset_state(tool_root)` → deletes state.toml
+
+**config.toml shape:**
+```toml
+[tool]
+version = "0.9.0"
+[host]
+mode = "headless"              # or "desktop"
+infra_root = "/srv/ai-stack"   # user-changeable; default changed from ~/ai-stack in v0.8.0
+group = "ai-stack"             # shared group for non-home infra_root dirs
+[ports]                        # per-service port overrides
+[logging]
+enabled = true
+verbose = false
+keep_last = 10
+```
+
+**state.toml shape:**
+```toml
+reboot_pending = false
+[installed]
+docker = "2026-04-20"      # service_name = iso_date
+[host]
+kernel_params = "2026-04-20"
+```
+
+### `lib/services.py` — Template Loader + Install Dispatch
+
+**Key types:**
+- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `source_path`, `menu_index`
+- `DetectedStatus` dataclass — `is_installed`, `tracked`, `badge`, `detail`
+
+**Key functions:**
+- `load_all(templates_dir)` → list of `ServiceTemplate`, sorted by (category, display_name)
+- `detect_status(svc, state)` → combines state.toml tracking + live probes
+- `install_service(svc, tool_root, cfg, state, *, templates=None)` → the main install/manage flow:
+  - **Path A** (not installed): Resolve port → confirm → dispatch → mark installed
+  - **Path B** (tracked): Action menu — update / redeploy / uninstall / back
+  - **Path C** (untracked): Adopt prompt — `mark_installed()` to start tracking
+- `update_service(svc, tool_root, cfg, state, *, skip_apt_update=False)` → dispatch by method: compose→pull+up, native→custom steps or apt upgrade, distrobox→distrobox upgrade
+- `uninstall_service(svc, tool_root, cfg, state, *, templates=None)` → dispatch by method with Docker dependency guard. Calls `unmark_installed()` on success.
+- `_template_ctx(cfg, port, vars)` → substitution context: `{port}`, `{home}`, `{architecture}`, `{ubuntu_codename}`, `{infra_root}`, `{group}`, plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
+- `_run_native_steps(svc_name, steps, ctx, *, phase)` → shared step runner for install, update, and uninstall phases
+- `_install_native()` → builds context, delegates to `_run_native_steps()`
+- `_install_distrobox()` → ensures prereqs (auto-installs distrobox+podman), pre-creates volume host dirs, runs `distrobox create`
+
+### `lib/compose.py` — Docker Compose Installer
+
+- `install_compose_service(svc, tool_root, cfg, port)`:
+  1. Expand `infra_root` from config
+  2. Create `{infra_root}/core/{svc.name}/`
+  3. Format compose body with `{port}`, `{infra_root}`, `{home}`
+  4. Backup existing file, write new one
+  5. `docker compose pull` + `docker compose up -d`
+- `update_compose_service(svc, tool_root, cfg)` — locates existing compose file, runs `docker compose pull` + `up -d`. Errors if compose file missing (needs redeploy).
+- `uninstall_compose_service(svc, tool_root, cfg, *, remove_data=False)` — runs `docker compose down` (with `-v` if `remove_data`). Does not delete compose dir from disk.
+
+### `lib/detect.py` — Live System Inspection
+
+**Service detection probes:**
+- `docker_container_running(name)` — `docker ps` substring match
+- `systemd_unit_active(unit)` — `systemctl is-active --quiet`
+- `distrobox_container_exists(name)` — `distrobox list` grep
+- Binary on PATH — `utils.which()`
+
+**System info:**
+- `kernel_version()`, `parse_kernel_tuple()`, `kernel_meets_minimum()` (min 6.18.4)
+- `linux_firmware_version()`, `firmware_is_bad()` (known bad: "20251125")
+- `os_release()`, `ubuntu_version()`, `ubuntu_codename()`, `dpkg_architecture()`
+- `total_memory_gb()` — `/proc/meminfo`
+- `port_in_use(port)`, `what_uses_port(port)` — via `ss`
+- `user_groups()`, `user_in_group()`
+- `system_summary()`, `known_issues()`, `brief_environment_line()`
+- `ubuntu_upgrade_recommendation()`, `ubuntu_is_fully_supported()` (>= 26.04)
+
+### `lib/host.py` — Host Configuration
+
+- **GRUB management** (safety-critical):
+  - `merge_kernel_params(cmdline)` → pure function, returns `GrubMergeResult`
+  - Rules: ensure `ttm.pages_limit >= 32505856`; remove deprecated `amdgpu.gttsize` and `ttm.page_pool_size`
+  - `audit_iommu_params(cmdline)` → separate from merge; flags `iommu=off` / `amd_iommu=off` as NPU-breaking
+  - `configure_kernel_params()` → interactive flow: system readings → merge → IOMMU audit → confirm → backup → write → update-grub
+  - `extract_cmdline_default()`, `rewrite_grub_text()` — parse/rewrite `/etc/default/grub`
+- `configure_headless()` — SSH guard, `multi-user.target`, disable gdm, optional bluetooth/cups
+- `create_directories()` — creates `{infra_root}/{core,models,data}/` + README. For paths outside `$HOME`, uses sudo + shared group (from `cfg["host"]["group"]`) with setgid (2775).
+- `_is_under_home()`, `_group_exists()`, `_setup_shared_group()` — helpers for non-home directory creation with group permissions
+- `add_user_groups()` — adds current user to docker, render, video
+
+### `lib/ui.py` — Terminal Interface
+
+- ANSI color helpers (auto-disabled off-TTY)
+- Badge functions: `badge_done()` ✓, `badge_todo()` ☐, `badge_info()` i, `badge_warn()` !, `badge_error()` x
+- `render_menu(title, items, grouped=)` — draws menu, returns user choice. Supports group headers (empty key)
+- Prompts: `prompt_yes_no()`, `prompt_text()`, `prompt_choice()`, `prompt_dir_path()`, `prompt_port()`
+- `pause()`, `clear_screen()`, `section()`, `divider()`, `print_file()`
+
+### `lib/utils.py` — Shared Utilities
+
+- Time: `iso_date()`, `iso_timestamp_compact()`, `iso_datetime_utc()`
+- Filesystem: `backup_file()` (copies to `<tool_root>/backups/`), `expand_path()`
+- Subprocess: `run()`, `run_logged()` (streams to terminal + log), `run_sudo()`, `run_interactive()`, `sudo_write_file()`
+- `CommandError` exception with cmd, returncode, stdout, stderr
+- `which()`, `is_root()`, `is_linux()`, `current_user()`
+
+### `lib/logger.py` — Session Logging
+
+- One log file per run: `logs/setup-YYYYMMDDTHHMMSS.log`
+- `init()` → opens file, rotates old logs (keeps N)
+- `write(level, msg)`, `cmd_start(argv)`, `cmd_output(line)`, `cmd_exit(rc)`
+- `close()` — called in `setup.py` finally block
+
+## Template Schema
+
+Each service is a `.toml` file. Required fields: `name`, `display_name`, `category`, `description`, `install_method`.
+
+**install_method values:**
+| Method | Template section | Installer | Storage |
+|--------|-----------------|-----------|---------|
+| `docker-compose` | `[docker_compose]` with `body` YAML | `compose.install_compose_service()` | `{infra_root}/core/{name}/docker-compose.yml` |
+| `native` | `[[native.steps]]` array | `services._install_native()` | System packages via apt |
+| `distrobox` | `[distrobox]` with `container_name`, `image`, `create_args` | `services._install_distrobox()` | Distrobox/podman container |
+
+**Detection fields** (all optional, checked in order):
+- `detect_container` — docker ps substring
+- `detect_systemd_unit` — systemctl is-active
+- `detect_distrobox` — distrobox list
+- `detect_cmd` — binary on PATH
+
+**Native step types:**
+```toml
+[[native.steps]]
+cmd = ["sudo", "apt-get", "install", "-y", "pkg"]   # command execution
+skip_if = ["which", "pkg"]                           # skip if exits 0
+optional = "Enable feature?"                         # prompt; skip on decline
+
+[[native.steps]]
+write_file = "/etc/apt/sources.list.d/foo.list"      # file write
+content = "deb [arch={architecture}] https://..."
+sudo = true
+append = false
+```
+
+**Native update steps** (optional, sibling to `[[native.steps]]`):
+```toml
+[[native.update_steps]]
+cmd = ["git", "-C", "{comfyui_root}/ComfyUI", "pull"]
+```
+Same schema as `[[native.steps]]`. If present, replaces the default
+`apt-get upgrade` path. If absent, falls back to upgrading packages from
+`[native.uninstall].packages`.
+
+**Native uninstall steps** (optional, sibling to `[[native.steps]]`):
+```toml
+[[native.uninstall_steps]]
+cmd = ["rm", "-rf", "{comfyui_root}/venvs/comfyui"]
+```
+Same schema as `[[native.steps]]`. If present, replaces the default
+`apt-get remove` path.
+
+**Native uninstall section** (optional, legacy apt-based path):
+```toml
+[native.uninstall]
+packages = ["pkg-name"]          # apt package names for removal
+warn = "Warning shown first"     # optional; requires confirmation
+```
+Accessed via `svc.native.get("uninstall", {})`. Also used by `update_service()` to determine upgrade targets. Ignored when `[[native.uninstall_steps]]` is present.
+
+## Key Data Flows
+
+### Service Install / Manage Flow
+```
+User selects service number in Services menu
+  → services_mod.by_index(templates, choice)
+  → services_mod.install_service(svc, tool_root, cfg, state, templates=templates)
+    → detect_status(svc, state) — check state.toml + live probes
+    → Path A (not installed):
+        → _resolve_port() — config override > default > prompt on collision
+        → prompt_yes_no("Install?")
+        → dispatch: compose | native | distrobox installer
+        → show post_install_notes
+        → config_mod.mark_installed()
+    → Path B (installed + tracked):
+        → prompt_choice: update / redeploy / uninstall / back
+        → update:    update_service() — pull/upgrade in place
+        → uninstall: uninstall_service() — teardown + unmark_installed()
+        → redeploy:  uninstall_service() then fall through to Path A
+    → Path C (installed + untracked):
+        → prompt "Track it?" → mark_installed() if yes
+
+"u" in Services menu → _run_bulk_update()
+  → collect tracked services → single apt-get update → update each
+```
+
+### infra_root Usage
+```
+config.toml["host"]["infra_root"]  (default: "/srv/ai-stack")
+config.toml["host"]["group"]       (default: "ai-stack")
+  → utils.expand_path() resolves ~ and env vars
+  → host.create_directories():
+      if under $HOME → simple mkdir (user-owned)
+      if outside $HOME → sudo mkdir + shared group + setgid (2775)
+  → compose.install_compose_service() writes to: {root}/core/{svc.name}/
+  → Template substitution: {infra_root}, {group} placeholders in compose bodies, native steps
+```
+
+### State Tracking
+```
+state.toml["installed"][service_name] = "YYYY-MM-DD"   # tracked
+  + live probes (docker ps, systemctl, distrobox list, which)  # detected
+
+detect_status() combines both:
+  tracked + running  → "installed YYYY-MM-DD; running (docker)"
+  tracked only       → "installed YYYY-MM-DD"
+  running only       → "running (docker) (untracked — installed outside this tool)"
+  neither            → "not installed"
+```
+
+## Services Catalog (12 templates)
+
+| Service | Method | Category | Detect By |
+|---------|--------|----------|-----------|
+| Docker Engine | native | Infrastructure | systemd: docker.service |
+| Distrobox | native | Infrastructure | cmd: distrobox |
+| Cockpit | native | Infrastructure | systemd: cockpit.socket |
+| Tailscale | native | Networking | systemd: tailscaled.service |
+| Lemonade Server | native | AI/ML | systemd: lemonade-server.service |
+| FastFlowLM | native | AI/ML | cmd: flm |
+| ComfyUI | native | AI/Creative | cmd: start-comfyui |
+| Portainer | docker-compose | Infrastructure | container: portainer |
+| Traefik | docker-compose | Networking | container: traefik |
+| n8n | docker-compose | Automation | container: n8n |
+| AnythingLLM | docker-compose | AI/ML | container: anything-llm |
+| Netdata | docker-compose | Monitoring | container: netdata |
+
+## Tests
+
+- `tests/test_grub.py` — unit tests for the GRUB merge logic (`merge_kernel_params`, `parse_cmdline_tokens`, `audit_iommu_params`, `extract_cmdline_default`, `rewrite_grub_text`)
+- Run: `python -m pytest ms-s1-max-setup/tests/`
+- No other automated tests — the rest is UI/orchestration + shell commands
+
+## Conventions
+
+- **No third-party deps** — stdlib only, no pip/venv
+- **Python 3.12+** — enforced at startup
+- **Local imports** to avoid circular deps (config ↔ services)
+- **State mutations save immediately** to disk
+- **Backups** stored under `<tool_root>/backups/` before any file overwrite
+- **ANSI colors** auto-disabled off-TTY via `ui.configure_colors()`
+- **Template substitution** uses Python str.format() — keys: `{port}`, `{home}`, `{architecture}`, `{ubuntu_codename}`, `{infra_root}`, `{group}`, plus `[vars]`

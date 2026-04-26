@@ -58,3 +58,6 @@ cmd = [
   "docker-ce", "docker-ce-cli", "containerd.io",
   "docker-buildx-plugin", "docker-compose-plugin",
 ]
+
+[native.uninstall]
+packages = ["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"]

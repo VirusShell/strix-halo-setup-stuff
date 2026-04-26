@@ -15,10 +15,20 @@
       "WebFetch(domain:docs.n8n.io)",
       "WebFetch(domain:learn.netdata.cloud)",
       "WebFetch(domain:cockpit-project.org)",
+      "WebFetch",
       "WebSearch"
     ],
     "ask": [
-      "WebSearch"
+      "Bash(rm *)"
+    ],
+    "deny": [
+      "Bash(rm -rf /)",
+      "Bash(sudo *)",
+      "Bash(curl * | sh)",
+      "Bash(curl * | bash)",
+      "Bash(wget * | sh)",
+      "Bash(git push --force *)",
+      "Bash(git reset --hard *)"
     ]
   }
 }

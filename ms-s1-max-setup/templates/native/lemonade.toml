@@ -8,7 +8,7 @@ default_port = 13305
 detect_systemd_unit = "lemonade-server.service"
 
 post_install_notes = """
-Default port: 13305 (web UI and API).
+Default port: {port} (web UI and API).
 
 Start the server:
   sudo systemctl enable --now lemonade-server
@@ -16,19 +16,32 @@ Verify:
   systemctl status lemonade-server
   lemonade status
 Web UI:
-  http://localhost:13305
+  http://localhost:{port}
 
 Because the PPA ships a systemd unit, the server auto-starts on boot once
 enabled, and 'sudo apt-get upgrade' will pull future releases.
 
+Model access
+------------
+The lemonade user was added to the '{group}' group so the service can read
+models under {infra_root}/models/ without disabling systemd's ProtectHome
+sandbox. Place .gguf files there and set extra_models_dir:
+
+  sudo -u lemonade lemonade config set extra_models_dir {infra_root}/models
+  sudo systemctl restart lemonade-server
+
 NPU support
 -----------
-This install gives you Lemonade with GPU inference. NPU acceleration uses
-a separate runtime called FastFlowLM with its own kernel and firmware
-requirements (kernel 7.0+, in-tree AMDXDNA, linux-firmware 20260221+).
-Lemonade auto-detects FastFlowLM at startup — install it separately when
-your stack is ready. See docs/fastflowlm.md in this tool directory for
-the full picture (requirements, install order, licensing notes).
+This install gives you Lemonade with GPU inference. For hybrid GPU+NPU
+inference, install FastFlowLM via this tool's Services menu (AI / Inference
+→ FastFlowLM), then restart Lemonade to pick up the NPU backend:
+
+  sudo systemctl restart lemonade-server
+  lemonade backends          (should list flm:npu as available)
+
+FastFlowLM requires kernel 7.0+ (or 6.17+ with amdxdna-dkms), in-tree
+AMDXDNA, linux-firmware 20260221+, and IOMMU enabled. See
+docs/fastflowlm.md for the full picture.
 """
 
 [[native.steps]]
@@ -39,3 +52,13 @@ cmd = ["sudo", "apt-get", "update"]
 
 [[native.steps]]
 cmd = ["sudo", "apt-get", "install", "-y", "lemonade-server"]
+
+# The lemonade service user needs read access to the shared model directory.
+# Adding it to the infra group (default: ai-stack) lets it see {infra_root}/models/
+# without weakening systemd's ProtectHome sandbox.
+[[native.steps]]
+cmd = ["sudo", "usermod", "-aG", "{group}", "lemonade"]
+optional = "Add lemonade user to '{group}' group for model directory access?"
+
+[native.uninstall]
+packages = ["lemonade-server"]

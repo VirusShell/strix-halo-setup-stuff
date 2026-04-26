@@ -97,14 +97,20 @@ def badge_error() -> str:
 
 def info(msg: str) -> None:
     print(f"{badge_info()} {msg}")
+    from . import logger
+    logger.write("INFO", msg)
 
 
 def warn(msg: str) -> None:
     print(f"{badge_warn()} {msg}")
+    from . import logger
+    logger.write("WARN", msg)
 
 
 def error(msg: str) -> None:
     print(f"{badge_error()} {msg}", file=sys.stderr)
+    from . import logger
+    logger.write("ERROR", msg)
 
 
 def section(title: str) -> None:
@@ -158,7 +164,7 @@ def render_menu(
             print(_bold(f" {label}"))
             continue
         badge = _status_badge(hint)
-        key_part = f"{key:>3}." if key not in ("b", "q") else f"{key:>3}."
+        key_part = f"{key:>3}." if key not in ("b", "q") else f"  {key}."
         label_part = f"{label:<22}"
         desc_part = _dim(description) if description else ""
         print(f" {badge} {key_part} {label_part} {desc_part}")

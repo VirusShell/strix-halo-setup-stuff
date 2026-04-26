@@ -36,8 +36,9 @@ can't, and never makes decisions for the user.
 ## 2. Target Environment
 
 - **Hardware**: Minisforum MS-S1 MAX (AMD Ryzen AI Max+ 395 "Strix Halo")
-- **OS**: Ubuntu 24.04+ (developed and tested on Ubuntu 25.10)
-- **Kernel**: 6.18.4+ required for gfx1151 stability
+- **OS**: Ubuntu 24.04+ (developed and tested on Ubuntu 26.04 LTS)
+- **Kernel**: 6.18.4+ required for gfx1151 stability; 7.0+ for in-tree
+  AMDXDNA NPU support (ships with 26.04)
 - **Usage**: Headless AI server OR desktop workstation (tool adapts to both)
 - **Users**: Single user runs the tool. Multi-user group management is out
   of scope — the user handles that separately.
@@ -153,40 +154,25 @@ Straight to main menu. Reads state to show current status.
 ### Main Menu
 
 ```
-MS-S1 MAX Setup Tool
-────────────────────
-Ubuntu 25.10 · Kernel 6.18.5 · Headless
+MS-S1 MAX Setup Tool · v0.5.0
+──────────────────────────────
+Ubuntu 26.04 · Kernel 7.0.3 · Headless
 
- 1. Quick Setup     Walk through recommended setup steps
- 2. Host            Kernel params, headless, directories, groups, mode
- 3. Services        Install and configure individual tools
- 4. Status          What's installed and current system state
- 5. Settings        Tool configuration
+ 1. Host            Kernel params, headless, directories, groups, mode
+ 2. Services        Install and configure individual tools
+ 3. Status          What's installed and current system state
+ 4. Settings        Tool configuration
 
  q. Quit
 ```
 
-### Quick Setup (Option 1)
-
-Wizard flow for new users:
-
-1. Walks through host configuration first (kernel params, headless if
-   applicable, directory structure, user groups)
-2. Presents services grouped by purpose with 1-2 line descriptions
-3. User selects which services they want (checkboxes or y/n per service)
-4. Summary of everything that will be done
-5. Confirm, then execute in order
-
-The wizard is the "guide me" path. Users who know what they want use
-options 2 and 3 directly.
-
-### Host (Option 2)
+### Host (Option 1)
 
 ```
 Host Configuration
 ──────────────────
- 1. Kernel Parameters   IOMMU, TTM memory, GPU/firmware readings       [✓]
- 2. Headless Setup      Disable GUI, remove desktop bloat              [✓]
+ 1. Kernel Parameters   TTM memory, IOMMU check, GPU/firmware readings  [✓]
+ 2. Headless Setup      Disable GUI — reduces attack surface           [✓]
  3. Directory Structure Create infrastructure directories              [ ]
  4. User Groups         Docker, render, video group membership         [✓]
  5. Mode                Currently: headless. Toggle headless/desktop.
@@ -214,31 +200,56 @@ Before the GRUB diff, the tool prints three system readings:
 - **linux-firmware version** — flagged when the known-bad release that
   breaks ROCm on Strix Halo is installed (must NOT be 20251125).
 
-Detects current GRUB cmdline. Target state:
+Detects current GRUB cmdline. Two-phase flow:
+
+**Phase 1 — Deterministic merge** (no prompts, always safe):
+
+Target state for TTM:
 
 ```
 ttm.pages_limit=32505856
 ```
 
-`amd_iommu=off` is intentionally **not** in the target state. It yields
-~6% GPU memory bandwidth but disables IOMMU, which the AMDXDNA NPU
-driver needs for Lemonade's hybrid inference and FastFlowLM. The cost
-outweighs the benefit on this platform.
-
-Specific behaviors:
-- If `amd_iommu=off` found → inform the user this disables the NPU, flag
-  for removal in the proposed cmdline
-- If `iommu=pt` found → preserve (passthrough keeps IOMMU on with low
-  overhead, fine for NPU)
-- If `amd_iommu=<anything-but-off>` found → preserve (explicit user
-  choice, doesn't disable IOMMU)
-- If `amdgpu.gttsize=*` found → inform user this is deprecated on kernel
-  6.17+, propose removal
-- If `ttm.page_pool_size=*` found → inform user this is redundant,
+Merge rules:
+- If `ttm.pages_limit` is present with a value >= 32505856 → preserve
+- If `amdgpu.gttsize=*` found → flag as deprecated on kernel 6.17+,
   propose removal
-- If `ttm.pages_limit` is present with a value >= 32505856 → that's fine,
-  don't change it
+- If `ttm.page_pool_size=*` found → flag as redundant, propose removal
+- All IOMMU params (`iommu=*`, `amd_iommu=*`) are **preserved** by the
+  merge — they are handled separately in Phase 2
 - All other existing kernel params are preserved untouched
+
+**Phase 2 — IOMMU audit** (interactive, context-aware):
+
+Runs after the merge. Validates IOMMU-related params against kernel
+documentation and prompts per finding.
+
+Valid `iommu=` values (from kernel docs): `off`, `force`, `noforce`,
+`biomerge`, `merge`, `nomerge`, `panic`, `nopanic`, `forcesac`, `soft`,
+`pt`, `nopt`.
+
+Valid `amd_iommu=` values (from kernel docs): `off`, `force_isolation`,
+`force_enable`, `fullflush`, `pgtbl_v1`, `pgtbl_v2`, `irtcachedis`,
+`nohugepages`.
+
+Finding severities:
+- **critical** — `amd_iommu=off` or `iommu=off` disables IOMMU entirely,
+  which prevents the AMDXDNA NPU driver from functioning. This breaks
+  Lemonade hybrid inference and FastFlowLM.
+- **invalid** — a value not in the kernel-documented set. Likely a typo
+  or stale config from an older kernel.
+
+Prompt defaults are context-aware:
+- If Lemonade is installed (checked via `state["installed"]`) → default
+  to removing critical IOMMU-off params (the user actively depends on
+  the NPU)
+- If Lemonade is not installed → default to keeping them (the user may
+  have set them intentionally and doesn't currently use the NPU)
+
+Each finding is presented individually with an explanation and a y/n
+prompt.
+
+**Common to both phases:**
 - Before any edit: create timestamped backup of `/etc/default/grub`
 - After edit: run `sudo update-grub`
 - Inform user that a reboot is required for changes to take effect
@@ -249,7 +260,9 @@ files and verify the output is correct.
 
 #### Headless Setup details
 
-Only shown/relevant if user selected "headless" mode. Steps:
+Only shown/relevant if user selected "headless" mode. RAM savings are under
+1 GB on a 128 GB system — the primary value is reducing attack surface, not
+performance. Steps:
 
 1. `sudo systemctl set-default multi-user.target`
 2. `sudo systemctl disable gdm`

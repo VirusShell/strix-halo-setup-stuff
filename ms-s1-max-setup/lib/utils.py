@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -112,6 +113,67 @@ def run(
     return result
 
 
+def run_logged(
+    cmd: list[str],
+    *,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """Run a command, streaming output live to the terminal AND to the log file.
+
+    Stdout and stderr are piped, read line-by-line in threads, and written
+    to both sys.stdout/sys.stderr and the log simultaneously.  Stdin is
+    inherited so interactive prompts (e.g. sudo password via ``/dev/tty``)
+    keep working.
+
+    Falls back to ``run(cmd, capture=False, check=check)`` when logging is
+    disabled — identical to the pre-logging behavior.
+    """
+    from . import logger  # local import — avoid cycle at module load
+
+    if not logger.is_enabled():
+        return run(cmd, capture=False, check=check)
+
+    logger.cmd_start(cmd)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=None,          # inherit — sudo reads /dev/tty
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,           # line-buffered
+    )
+
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+
+    def _pump(stream, target, collector):
+        for line in iter(stream.readline, ""):
+            target.write(line)
+            target.flush()
+            collector.append(line)
+            logger.cmd_output(line)
+        stream.close()
+
+    t_out = threading.Thread(
+        target=_pump, args=(proc.stdout, sys.stdout, stdout_lines), daemon=True
+    )
+    t_err = threading.Thread(
+        target=_pump, args=(proc.stderr, sys.stderr, stderr_lines), daemon=True
+    )
+    t_out.start()
+    t_err.start()
+    rc = proc.wait()
+    t_out.join()
+    t_err.join()
+    logger.cmd_exit(rc)
+
+    stdout = "".join(stdout_lines)
+    stderr = "".join(stderr_lines)
+    if check and rc != 0:
+        raise CommandError(cmd, rc, stdout, stderr)
+    return subprocess.CompletedProcess(args=cmd, returncode=rc, stdout=stdout, stderr=stderr)
+
+
 def run_sudo(
     cmd: list[str],
     *,
@@ -127,6 +189,30 @@ def run_sudo(
 def run_interactive(cmd: list[str]) -> int:
     """Run a command with inherited stdio (user sees output live). Returns exit code."""
     return subprocess.call(cmd)
+
+
+def sudo_write_file(path: Path, content: str, *, append: bool = False) -> bool:
+    """Write ``content`` to ``path`` via ``sudo tee``.
+
+    Avoids escalating the Python process itself. Returns True on success.
+    When ``append`` is True, uses ``tee -a`` to append instead of overwrite.
+    """
+    cmd = ["sudo", "tee"]
+    if append:
+        cmd.append("-a")
+    cmd.append(str(path))
+    tee = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+    )
+    assert tee.stdin is not None
+    try:
+        tee.stdin.write(content.encode("utf-8"))
+        tee.stdin.close()
+    except BrokenPipeError:
+        pass
+    return tee.wait() == 0
 
 
 def which(binary: str) -> str | None:

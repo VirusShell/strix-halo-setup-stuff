@@ -1,0 +1,16 @@
+# MS-S1 MAX Setup Tool — user configuration
+# Edit freely. Unknown keys are ignored; missing keys fall back to defaults.
+
+[tool]
+version = "0.3.0"
+
+[host]
+mode = "desktop"
+infra_root = "~/ai-stack"
+
+[ports]
+
+[logging]
+enabled = true
+verbose = false
+keep_last = 10

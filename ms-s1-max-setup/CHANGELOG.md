@@ -12,6 +12,276 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   research doc. Its findings are now baked into the current service
   templates and this changelog; the file itself is no longer maintained.
 
+## [0.9.0] — 2026-04-25
+
+### Added
+- **ComfyUI service template.** Native install of ComfyUI with ROCm GPU
+  acceleration for AMD gfx1151 (Radeon 8060S). Installs via Services →
+  AI / Creative → ComfyUI. The template automates the full setup:
+  `uv` for Python 3.13 venv management, PyTorch from AMD's gfx1151 wheel
+  index, ComfyUI git clone, ComfyUI-Manager (included by default),
+  environment variables (`HSA_ENABLE_SDMA=0`, `HIP_VISIBLE_DEVICES=0`,
+  `PYTORCH_HIP_ALLOC_CONF`), and a launch script with researched flags
+  (`--disable-mmap`, `--fp32-vae`, `--highvram`, `--disable-smart-memory`,
+  `--use-pytorch-cross-attention`). Output and input directories are
+  symlinked outside the clone for persistence across updates. Optional
+  shared model directory via `extra_model_paths.yaml` with `is_default:
+  true` pointing to `{infra_root}/models/`.
+- **`[[native.update_steps]]` template schema.** Native templates can now
+  define custom update steps that replace the default `apt-get upgrade`
+  path. Same step schema as `[[native.steps]]` (cmd, write_file,
+  skip_if, optional, append). Existing templates without this section
+  continue using the apt path unchanged.
+- **`[[native.uninstall_steps]]` template schema.** Native templates can
+  now define custom uninstall steps that replace the default `apt-get
+  remove` path. Same step schema. Existing templates without this section
+  continue using the apt path unchanged.
+- **Template `[vars]` now resolve against the base context.** Var values
+  containing `{home}`, `{infra_root}`, etc. are expanded when the context
+  is built, and later vars can reference earlier vars. This enables
+  composite vars like `comfyui_root = "{home}/comfyui"` and
+  `venv_pip = "{comfyui_root}/venvs/comfyui/bin/pip"`.
+
+### Changed
+- `_install_native()` refactored: the step-running loop is now
+  `_run_native_steps()`, reused by install, update, and uninstall paths.
+- `_uninstall_native()` signature gained an optional `cfg` parameter
+  (needed for template context when running custom uninstall steps).
+
+## [0.8.0] — 2026-04-25
+
+### Added
+- **Group-based permissions for non-home infra roots.** When `infra_root`
+  is outside `$HOME` (e.g. `/srv/ai-stack`), `create_directories()` now
+  creates a shared UNIX group (configurable via `host.group` in
+  config.toml, default `ai-stack`), adds the current user, creates dirs
+  with `sudo`, and sets ownership + setgid (2775) so new files inherit
+  the group. Paths under `$HOME` still use simple user-owned mkdir.
+- **`{group}` template variable.** Available in native step commands,
+  write_file content, and post_install_notes alongside existing
+  `{port}`, `{home}`, `{infra_root}`, etc.
+- **Lemonade model access step.** Post-install now optionally adds the
+  `lemonade` system user to the infra group, letting the service read
+  models under `{infra_root}/models/` without weakening systemd's
+  `ProtectHome` sandbox. Post-install notes include `extra_models_dir`
+  configuration instructions.
+- `host._is_under_home()`, `host._group_exists()`,
+  `host._setup_shared_group()` — helpers for the non-home directory flow.
+- `config.toml` gains `[host] group = "ai-stack"` — user-configurable
+  group name for shared directory ownership.
+
+### Changed
+- **Default `infra_root` changed from `~/ai-stack` to `/srv/ai-stack`.**
+  Paths under `/home/` are invisible to systemd services running with
+  `ProtectHome=yes` (e.g. Lemonade Server). `/srv/` is FHS-compliant
+  for site-specific data and avoids the conflict entirely. Existing
+  installs keep their configured path — this only affects new installs
+  and onboarding.
+- **`Settings → Change infra root` now accepts paths outside `$HOME`.**
+  Previously rejected by `prompt_dir_path(must_be_under_home=True)`.
+- **ComfyUI distrobox template removed.** The distrobox install method
+  is still supported, but ComfyUI's tightly coupled design made the
+  template impractical to maintain alongside infra_root changes.
+
+## [0.7.0] — 2026-04-25
+
+### Added
+- **Service action menu for tracked services.** Selecting an already-
+  installed, tracked service now shows an action menu (update / redeploy /
+  uninstall / back) instead of a dead-end message. Update pulls latest
+  images or packages; redeploy tears down and reinstalls from the current
+  template (picking up config changes, new infra_root, etc.); uninstall
+  removes the service and untracks it.
+- **Adopt prompt for untracked services.** Services detected via live
+  probes but not in `state.toml` now show an adopt prompt: "Track it?"
+  Adopting enables update, redeploy, and uninstall on the next visit.
+- **"Update All Installed" bulk operation.** New `u` option in the Services
+  menu. Collects all tracked services, runs a single `apt-get update` for
+  native services, then updates each service sequentially with a progress
+  counter and summary.
+- **`[native.uninstall]` template sections.** All 6 native templates
+  (`cockpit`, `tailscale`, `lemonade`, `distrobox`, `docker`,
+  `fastflowlm`) now declare their apt package names for automated removal.
+  Distrobox includes a `warn` string about breaking running containers.
+- **Docker dependency guard.** Uninstalling or redeploying Docker Engine
+  checks for tracked compose-based services and warns before proceeding.
+- **Infra root migration warning.** Changing `infra_root` in Settings now
+  detects existing content at the old path (compose files, models, data)
+  and warns the user with manual migration instructions. Distrobox
+  containers with baked-in paths are flagged with a redeploy suggestion.
+- `config.unmark_installed()` — removes a service from the installed
+  registry in `state.toml`.
+- `compose.update_compose_service()` — pulls latest images and restarts
+  an existing compose stack.
+- `compose.uninstall_compose_service()` — runs `docker compose down`
+  with optional `-v` for volume removal.
+- `services.update_service()` — dispatches update by install method.
+- `services.uninstall_service()` — dispatches uninstall by install method
+  with Docker dependency guard.
+
+### Changed
+- `DetectedStatus` gained a `tracked` field (bool) distinguishing
+  state.toml-tracked services from live-detected-only ones. This drives
+  the three-path model in `install_service()`.
+- `install_service()` signature gained an optional `templates` keyword
+  parameter for the Docker dependency guard.
+
+## [0.6.0] — 2026-04-25
+
+### Added
+- **FastFlowLM service template.** NPU runtime for hybrid GPU+NPU
+  inference on AMD Ryzen AI, installable via Services → AI / Inference →
+  FastFlowLM. Template downloads the `.deb` from GitHub releases, installs
+  via apt, and optionally sets system-wide memlock limits. Version is held
+  in a `[vars]` section for easy updates. Detection via `flm` on PATH.
+- **Native step schema: `[vars]` section.** Templates can now define
+  template-level variables in a `[vars]` table. These are merged into
+  the substitution context alongside `{port}`, `{home}`, etc. — usable
+  in step commands, write_file content, and post_install_notes.
+- **Native step schema: `optional` modifier.** A step with
+  `optional = "Prompt text?"` asks the user before executing. Declining
+  skips the step without failing the install.
+- **Native step schema: `skip_if` modifier.** A step with
+  `skip_if = ["cmd", ...]` runs the command first; if it exits 0, the
+  step is silently skipped. Checked before `optional` — if already done,
+  the user isn't prompted.
+- **Native step schema: `append` modifier.** A `write_file` step with
+  `append = true` appends to the file instead of overwriting. Uses
+  `sudo tee -a` when `sudo = true`.
+- `research/fastflowlm-integration-research.md` — research findings on
+  FastFlowLM packaging, licensing, Lemonade integration surface,
+  verification commands, and known issues.
+
+### Changed
+- **`docs/fastflowlm.md` rewritten.** Updated with current info: DKMS
+  backport option for pre-7.0 kernels, `flm validate` verification
+  command, `lemonade backends` integration check, concrete install steps,
+  known issues table, and corrected license language (no interactive
+  acceptance — installing constitutes acceptance).
+- **Lemonade post-install notes updated** to reference the new FastFlowLM
+  service template (installable via Services menu) and include `lemonade
+  backends` verification command, instead of only pointing at
+  docs/fastflowlm.md.
+- `utils.sudo_write_file()` gained an `append` keyword argument
+  (`tee -a` mode).
+
+## [0.5.0] — 2026-04-24
+
+### Added
+- **IOMMU audit with kernel-doc validation tables.** New
+  `audit_iommu_params()` function checks IOMMU-related kernel params
+  against the authoritative `iommu=` and `amd_iommu=` value sets from
+  kernel documentation. Detects NPU-breaking settings (`amd_iommu=off`,
+  `iommu=off`) and invalid/unrecognized values. Presented interactively
+  with context-aware defaults: if Lemonade is installed, default is to
+  remove the offending param; if not, the user is informed but default
+  is to keep it.
+- `IommuFinding` dataclass for structured audit results.
+- `VALID_IOMMU_VALUES` and `VALID_AMD_IOMMU_VALUES` frozen sets.
+- `utils.sudo_write_file()` — consolidated sudo-tee utility used by
+  both GRUB writes and native-install file steps.
+- 11 new IOMMU audit tests (43 total, up from 32).
+
+### Changed
+- **IOMMU handling separated from the deterministic merge.**
+  `merge_kernel_params()` no longer auto-removes `amd_iommu=off` — it
+  now preserves all IOMMU params and leaves decisions to the interactive
+  `audit_iommu_params()` step. This fixes two problems: `iommu=off`
+  (same NPU-killing effect) was previously undetected, and removal was
+  unconditional regardless of whether the user had Lemonade installed.
+- **Quick Setup removed from the main menu.** The stub printed "not yet
+  implemented" as the first option a new user would see on a fresh
+  machine. Menu renumbered 1–4 (Host, Services, Status, Settings).
+- **Netdata no longer prompts for port changes.** Netdata uses
+  `network_mode: host` — the port comes from Netdata's own config, not
+  docker-compose port mapping. Removed `default_port` from the template;
+  port info (19999) is in the post-install notes where it belongs.
+- `configure_kernel_params()` now accepts an optional `state` dict for
+  Lemonade-awareness in the IOMMU audit.
+- `setup.py.__version__` now imports from `config.TOOL_VERSION` instead
+  of hardcoding a duplicate string.
+- Inline `import textwrap` and `import subprocess` in `host.py` moved
+  to module-level (subprocess eliminated entirely — was only needed for
+  the now-consolidated sudo-tee code).
+- Ubuntu 26.04 references updated from future tense ("available
+  2026-04-23", "once it's released") to present tense — 26.04 LTS is
+  now released.
+- `fastflowlm.md` "Why we don't automate this" rewritten — removed
+  stale "in flux" / "in a few weeks" hedging, now correctly states the
+  actual blocker (license acceptance requires explicit user action).
+
+### Fixed
+- **`ui.render_menu` key formatting** — navigation keys (`b`, `q`) had
+  an identical if/else branch producing the same format as number keys.
+  Now left-aligned to visually distinguish them.
+- **Status dashboard used internal names** (`svc.name`) instead of
+  display names (`svc.display_name`). "anythingllm" → "AnythingLLM",
+  "comfyui" → "ComfyUI", etc.
+- **Main menu Host description stale** — still said "BIOS check" which
+  was removed in v0.2.0. Updated to "Kernel params, headless,
+  directories, groups, mode".
+- **Hardcoded uncolored `[i]` badge** in upgrade recommendation —
+  `textwrap.wrap` used a plain `[i]` string while every other badge
+  uses `ui.badge_info()` with ANSI colors.
+- **Dead `ServiceStatus` dataclass** removed — was defined but never
+  used (superseded by `DetectedStatus`).
+- **`svc.menu_index` was a dynamic attribute** set on `ServiceTemplate`
+  instances without being in the dataclass definition. Now a proper
+  `menu_index: int | None = None` field.
+- **Duplicate `sudo tee` implementations** in `host.py` and
+  `services.py` consolidated into `utils.sudo_write_file()`.
+- README corrected: no longer claims first run asks two questions
+  (changed in v0.3.0); tested-on updated from 25.10 to 26.04 LTS.
+
+### Tests
+- 43 tests, all pass. 11 new IOMMU audit tests covering: `amd_iommu=off`
+  critical, `iommu=off` critical, both simultaneously, valid values
+  (`iommu=pt`, `amd_iommu=force_isolation`), invalid values, bare flags,
+  mixed valid+invalid. Two merge tests updated to reflect IOMMU
+  preservation (audit handles removal separately).
+
+## [0.4.0] — 2026-04-22
+
+### Added
+- **Session logging.** Every run writes a timestamped log file to
+  `<tool_root>/logs/setup-YYYYMMDDTHHMMSS.log`. Captures every
+  `ui.info`/`warn`/`error` message and every subprocess invocation
+  (argv, live stdout/stderr, exit code). Enabled by default; configure
+  via Settings → Logging (toggle on/off, verbose mode, retention count).
+  Config keys: `[logging] enabled`, `verbose`, `keep_last`.
+- `lib/logger.py` — session-scoped logger with file rotation.
+- `utils.run_logged()` — streams subprocess output live to the terminal
+  AND tees every line to the log file simultaneously. Used by native
+  step execution, distrobox create, and docker compose operations.
+- **Settings → Logging submenu** — toggle logging, toggle verbose, set
+  retention, view latest log, list log files.
+- **`detect_cmd` template field** — new detection probe for CLI tools
+  that have no systemd unit or container (e.g. distrobox). Checks
+  `which <cmd>` to determine if the tool is present on PATH.
+
+### Fixed
+- **Silent install failures no longer invisible.** When a service
+  install fails, `install_service` now pauses before returning to the
+  menu. Previously the error printed to stderr but `render_menu` called
+  `clear_screen` immediately, wiping the error before the user could
+  read it.
+- **Distrobox tracked in state.toml when auto-installed as a prereq.**
+  Installing a distrobox-backed service (e.g. ComfyUI) that triggers
+  the distrobox prereq install now calls `mark_installed` for distrobox,
+  so it shows `[✓]` in subsequent menu renders. Previously distrobox
+  was installed on disk but untracked.
+- `distrobox.toml` gains `detect_cmd = "distrobox"` as a belt-and-
+  braces live probe — untracked distrobox installs (done outside this
+  tool) are now detected.
+- `TOOL_VERSION` in `config.py` and `__version__` in `setup.py` are now
+  aligned (both were previously out of sync: 0.3.0 vs 0.3.1).
+
+### Changed
+- `install_service` now returns `(bool, dict)` instead of `bool` — the
+  state dict may be updated when prereqs are auto-installed.
+- Native step execution and docker compose operations now use
+  `utils.run_logged()` instead of `utils.run(capture=False)`.
+
 ## [0.3.1] — 2026-04-22
 
 ### Added

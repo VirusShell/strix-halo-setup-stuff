@@ -20,9 +20,9 @@ configuration.
 python3 setup.py
 ```
 
-On first run, the tool asks two questions (infrastructure directory name,
-headless vs. desktop) and writes them to `config.toml`. Subsequent runs go
-straight to the main menu.
+On first run, the tool writes sensible defaults to `config.toml` and shows
+a welcome screen. Change the infrastructure root or headless/desktop mode
+from the menus when ready (Settings and Host, respectively).
 
 ### Options
 
@@ -44,7 +44,8 @@ ms-s1-max-setup/
 │   ├── native/
 │   └── distrobox/
 ├── tests/                   # unittest suite (GRUB parser)
-└── docs/                    # User-facing reference docs
+├── docs/                    # User-facing reference docs
+└── research/                # Research findings (background for decisions)
 ```
 
 ## Scope
@@ -61,7 +62,7 @@ artifact, not shipped with the tool).
 
 ## Requirements
 
-- Ubuntu 24.04+ (tested on 25.10)
+- Ubuntu 24.04+ (tested on 26.04 LTS)
 - Kernel ≥ 6.18.4 for gfx1151 stability
 - Python 3.12+ (ships with Ubuntu 24.04+)
 - `sudo` access for host-level changes

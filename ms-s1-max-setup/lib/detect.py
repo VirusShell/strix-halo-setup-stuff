@@ -134,11 +134,11 @@ def dpkg_architecture() -> str | None:
 
 # -- Ubuntu upgrade recommendation -------------------------------------------
 #
-# Ubuntu 26.04 LTS (available 2026-04-23) ships kernel 7.0 with in-tree
-# AMDXDNA NPU support and linux-firmware ≥ 20260221. For users stuck on
-# 24.04 / 25.10 wanting full NPU + kernel-7.0 support, the recommended
-# path is `sudo do-release-upgrade` — *not* the mainline kernel PPA. The
-# PPA gets you kernel 7.0 without the matching AMDXDNA bits and firmware.
+# Ubuntu 26.04 LTS ships kernel 7.0 with in-tree AMDXDNA NPU support and
+# linux-firmware ≥ 20260221. For users on 24.04 / 25.10 wanting full
+# NPU + kernel-7.0 support, the recommended path is
+# `sudo do-release-upgrade` — *not* the mainline kernel PPA. The PPA
+# gets you kernel 7.0 without the matching AMDXDNA bits and firmware.
 
 ULTS_VERSION_MAJOR = 26  # Ubuntu LTS major that fully supports this platform
 
@@ -147,8 +147,7 @@ def ubuntu_upgrade_recommendation() -> str | None:
     """Return a one-line recommendation when the current Ubuntu is behind.
 
     On Ubuntu 26.04+, returns None (already on a fully-supported release).
-    On Ubuntu < 26.04, returns a short string advising `do-release-upgrade`
-    when 26.04 is available (2026-04-23).
+    On Ubuntu < 26.04, returns a short string advising `do-release-upgrade`.
     """
     ver = ubuntu_version()
     if ver is None:
@@ -160,11 +159,10 @@ def ubuntu_upgrade_recommendation() -> str | None:
     if major >= ULTS_VERSION_MAJOR:
         return None
     return (
-        "Ubuntu 26.04 LTS (available 2026-04-23) ships kernel 7.0 with "
-        "in-tree AMDXDNA NPU support and updated linux-firmware. "
-        "'sudo do-release-upgrade' is the preferred path to get there — "
-        "avoid the mainline kernel PPA, which skips the matching firmware "
-        "and driver pieces."
+        "Ubuntu 26.04 LTS ships kernel 7.0 with in-tree AMDXDNA NPU "
+        "support and updated linux-firmware. 'sudo do-release-upgrade' "
+        "is the preferred path to get there — avoid the mainline kernel "
+        "PPA, which skips the matching firmware and driver pieces."
     )
 
 

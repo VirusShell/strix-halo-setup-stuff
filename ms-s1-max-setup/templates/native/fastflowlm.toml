@@ -1,0 +1,84 @@
+name = "fastflowlm"
+display_name = "FastFlowLM"
+category = "AI / Inference"
+description = "NPU runtime for hybrid GPU+NPU inference on Ryzen AI"
+install_method = "native"
+
+detect_cmd = "flm"
+
+post_install_notes = """
+Validate NPU stack:
+  flm validate
+
+Verify Lemonade sees FastFlowLM (if installed):
+  lemonade backends          (should list flm:npu as available)
+
+FastFlowLM does not require Lemonade, but on its own it is a low-level
+NPU runtime — Lemonade is the primary consumer that exposes it as an
+OpenAI-compatible API. Install Lemonade via this tool's Services menu.
+
+Licensing
+---------
+FastFlowLM NPU kernels are proprietary — free for non-commercial use and
+for commercial use under $10M annual revenue. Attribution required. By
+installing, you accepted the license terms.
+See: https://github.com/FastFlowLM/FastFlowLM/blob/main/LICENSE_BINARY.txt
+"""
+
+# Version is isolated here — bump flm_version when a new release ships.
+# URL pattern: .../releases/download/v<V>/fastflowlm_<V>_ubuntu<codename>_amd64.deb
+[vars]
+flm_version = "0.9.39"
+
+# -- Install steps ------------------------------------------------------------
+#
+# Prerequisites:
+#   - Kernel >= 7.0 (Ubuntu 26.04 ships this) OR 6.17+ with amdxdna-dkms
+#   - linux-firmware >= 20260221
+#   - IOMMU enabled (not amd_iommu=off)
+#   - libxrt-npu2 (from ppa:lemonade-team/stable, installed as .deb dependency)
+
+# Ensure the PPA is present (idempotent — already added if Lemonade is installed).
+[[native.steps]]
+cmd = ["sudo", "add-apt-repository", "-y", "ppa:lemonade-team/stable"]
+
+[[native.steps]]
+cmd = ["sudo", "apt-get", "update"]
+
+# Download the .deb from GitHub releases. {flm_version} and
+# {ubuntu_codename} are resolved at install time.
+[[native.steps]]
+cmd = [
+  "curl", "-fSL",
+  "-o", "/tmp/fastflowlm_{flm_version}_{ubuntu_codename}.deb",
+  "https://github.com/FastFlowLM/FastFlowLM/releases/download/v{flm_version}/fastflowlm_{flm_version}_ubuntu{ubuntu_codename}_amd64.deb",
+]
+
+[[native.steps]]
+cmd = ["sudo", "apt", "install", "-y", "/tmp/fastflowlm_{flm_version}_{ubuntu_codename}.deb"]
+
+[[native.steps]]
+cmd = ["rm", "-f", "/tmp/fastflowlm_{flm_version}_{ubuntu_codename}.deb"]
+
+# Memlock limits — required for standalone flm usage. Lemonade's systemd
+# unit already sets LimitMEMLOCK=infinity for its own processes, so this
+# is only needed when running flm directly outside Lemonade.
+[[native.steps]]
+optional = "Set system-wide memlock limits to unlimited? (Required for standalone flm usage; Lemonade handles this for its own processes.)"
+skip_if = ["grep", "-q", "memlock.*unlimited", "/etc/security/limits.conf"]
+write_file = "/etc/security/limits.conf"
+append = true
+sudo = true
+content = """
+*    soft    memlock    unlimited
+*    hard    memlock    unlimited
+"""
+
+# Restart Lemonade so it picks up the NPU backend. Optional — the user
+# may not have Lemonade installed yet.
+[[native.steps]]
+optional = "Restart Lemonade Server to pick up NPU support? (Skip if Lemonade is not installed.)"
+cmd = ["sudo", "systemctl", "restart", "lemonade-server"]
+
+[native.uninstall]
+packages = ["fastflowlm"]

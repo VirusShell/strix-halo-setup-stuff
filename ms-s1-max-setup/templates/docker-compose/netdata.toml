@@ -3,15 +3,14 @@ display_name = "Netdata"
 category = "Monitoring & Management"
 description = "Real-time system and service monitoring with web dashboard"
 install_method = "docker-compose"
-default_port = 19999
 detect_container = "netdata"
 
 post_install_notes = """
-Open: http://localhost:{port}/
+Open: http://localhost:19999/
 
-Netdata runs with network_mode: host in this compose, so the default
-port (19999) comes from Netdata's own config, not from docker-compose
-port mapping. If you need to change it:
+Netdata runs with network_mode: host, so the port (19999) comes from
+Netdata's own config, not from docker-compose port mapping. If you need
+to change it:
 
   docker exec -it netdata nano /etc/netdata/netdata.conf
   # set:  [web]  default port = <new_port>

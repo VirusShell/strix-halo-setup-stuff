@@ -22,20 +22,18 @@ post_install_notes = """
 [[native.steps]]
 cmd = ["sudo", "mkdir", "-p", "--mode=0755", "/usr/share/keyrings"]
 
-# Binary keyring served directly at the URL — download to its final path.
 [[native.steps]]
 cmd = [
-  "sudo", "curl", "-fsSL",
+  "sudo", "wget", "-q", "-O",
+  "/usr/share/keyrings/tailscale-archive-keyring.gpg",
   "https://pkgs.tailscale.com/stable/ubuntu/{ubuntu_codename}.noarmor.gpg",
-  "-o", "/usr/share/keyrings/tailscale-archive-keyring.gpg",
 ]
 
-# Source list file is served pre-formatted by Tailscale — same pattern.
 [[native.steps]]
 cmd = [
-  "sudo", "curl", "-fsSL",
+  "sudo", "wget", "-q", "-O",
+  "/etc/apt/sources.list.d/tailscale.list",
   "https://pkgs.tailscale.com/stable/ubuntu/{ubuntu_codename}.tailscale-keyring.list",
-  "-o", "/etc/apt/sources.list.d/tailscale.list",
 ]
 
 [[native.steps]]
@@ -43,3 +41,6 @@ cmd = ["sudo", "apt-get", "update"]
 
 [[native.steps]]
 cmd = ["sudo", "apt-get", "install", "-y", "tailscale"]
+
+[native.uninstall]
+packages = ["tailscale"]
