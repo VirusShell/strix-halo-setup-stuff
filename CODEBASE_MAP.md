@@ -129,7 +129,7 @@ kernel_params = "2026-04-20"
   - **Path C** (untracked): Adopt prompt — `mark_installed()` to start tracking
 - `update_service(svc, tool_root, cfg, state, *, skip_apt_update=False)` → dispatch by method: compose→pull+up, native→custom steps or apt upgrade, distrobox→distrobox upgrade
 - `uninstall_service(svc, tool_root, cfg, state, *, templates=None)` → dispatch by method with Docker dependency guard. Calls `unmark_installed()` on success.
-- `_template_ctx(cfg, port, vars)` → substitution context: `{port}`, `{home}`, `{architecture}`, `{ubuntu_codename}`, `{infra_root}`, `{group}`, plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
+- `_template_ctx(cfg, port, vars)` → substitution context: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{infra_root}`, `{group}`, plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
 - `_run_native_steps(svc_name, steps, ctx, *, phase)` → shared step runner for install, update, and uninstall phases
 - `_install_native()` → builds context, delegates to `_run_native_steps()`
 - `_install_distrobox()` → ensures prereqs (auto-installs distrobox+podman), pre-creates volume host dirs, runs `distrobox create`
@@ -336,4 +336,4 @@ detect_status() combines both:
 - **State mutations save immediately** to disk
 - **Backups** stored under `<tool_root>/backups/` before any file overwrite
 - **ANSI colors** auto-disabled off-TTY via `ui.configure_colors()`
-- **Template substitution** uses Python str.format() — keys: `{port}`, `{home}`, `{architecture}`, `{ubuntu_codename}`, `{infra_root}`, `{group}`, plus `[vars]`
+- **Template substitution** uses Python str.format() — keys: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{infra_root}`, `{group}`, plus `[vars]`

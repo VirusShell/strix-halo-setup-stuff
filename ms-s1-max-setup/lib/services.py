@@ -648,6 +648,7 @@ def _template_ctx(
     ctx = {
         "port": port if port is not None else "",
         "home": str(Path.home()),
+        "user": utils.current_user(),
         "architecture": detect.dpkg_architecture() or "",
         "ubuntu_codename": detect.ubuntu_codename() or "",
         "infra_root": str(utils.expand_path(cfg["host"]["infra_root"])),

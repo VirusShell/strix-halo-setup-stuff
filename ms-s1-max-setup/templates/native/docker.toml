@@ -7,11 +7,12 @@ install_method = "native"
 detect_systemd_unit = "docker.service"
 
 post_install_notes = """
-- Add your user to the 'docker' group (Host → User Groups) to run docker
-  without sudo. Log out and back in for group membership to take effect.
+Your user ({user}) has been added to the 'docker' group. You must log out
+and back in (or reboot) for this to take effect.
+
 - 'docker compose' is the v2 plugin — the standalone 'docker-compose' (v1)
   is deprecated.
-- Verify install:  docker run --rm hello-world
+- Verify install (after re-login):  docker run --rm hello-world
 """
 
 # Substitution variables available in cmd/write_file entries:
@@ -58,6 +59,9 @@ cmd = [
   "docker-ce", "docker-ce-cli", "containerd.io",
   "docker-buildx-plugin", "docker-compose-plugin",
 ]
+
+[[native.steps]]
+cmd = ["sudo", "usermod", "-aG", "docker", "{user}"]
 
 [native.uninstall]
 packages = ["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"]
