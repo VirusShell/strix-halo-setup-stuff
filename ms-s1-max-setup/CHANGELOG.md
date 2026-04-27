@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
+
+## [0.10.2] — 2026-04-27
+
+### Changed
+- **ComfyUI launch script: env var updates.** Based on bkpaine1's
+  `comfyui-amd.sh` (93 ML experiments on gfx1151):
+  - Added `unset HSA_OVERRIDE_GFX_VERSION` — clears stale env from older
+    guides that can cause silent correctness issues with native wheels.
+  - Added `HSA_USE_SVM=0` — prevents memory crashes on unified memory APUs.
+  - Added `backend:native,` prefix to `PYTORCH_HIP_ALLOC_CONF` — explicitly
+    selects PyTorch's native HIP memory allocator.
+  - Removed `MIOPEN_USER_DB_PATH` — was set to its default value (no-op).
   templates and this changelog; the file itself is no longer maintained.
 
 ## [0.10.1] — 2026-04-27

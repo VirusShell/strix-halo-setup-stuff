@@ -137,22 +137,27 @@ print('(Expect ~25-37 TFLOPS with hipBLASLt, ~5 TFLOPS without)')
 |----------|-------|-----------|
 | `HIP_VISIBLE_DEVICES` | `0` | Target the iGPU |
 | `HSA_ENABLE_SDMA` | `0` | Fixes checkerboard artifacts during VAE decode on APUs |
-| `PYTORCH_HIP_ALLOC_CONF` | `expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512` | Memory allocator tuning for unified memory. 0.8 threshold is conservative; 0.9 also works. |
-| `MIOPEN_USER_DB_PATH` | `~/.config/miopen/` | Cache for compiled GPU kernels. First-run is 3-5x slower without warm cache. |
+| `HSA_USE_SVM` | `0` | Prevents memory crashes on unified memory APUs. Source: bkpaine1's launch script (https://github.com/bkpaine1/AMD-Strix-Halo-AI-Guide) and TheRock issue 2945. |
+| `PYTORCH_HIP_ALLOC_CONF` | `backend:native,expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512` | Memory allocator tuning for unified memory. `backend:native` explicitly selects PyTorch's native HIP allocator (source: bkpaine1's comfyui-amd.sh). 0.8 threshold is conservative; 0.9 also works. |
+
+### Actively unset in launch script:
+
+| Variable | Why |
+|----------|-----|
+| `HSA_OVERRIDE_GFX_VERSION` | NOT needed with native gfx1151 wheels. Older guides told users to add this to `.bashrc`; if it lingers, it causes silent correctness issues. bkpaine1's launch script explicitly unsets it. Source: https://github.com/ROCm/ROCm/issues/6034, bkpaine1/AMD-Strix-Halo-AI-Guide `comfyui-amd.sh`. |
 
 ### Do NOT set (confirmed harmful or unnecessary):
 
 | Variable | Why not |
 |----------|---------|
-| `HSA_OVERRIDE_GFX_VERSION` | NOT needed with native gfx1151 wheels. https://github.com/ROCm/ROCm/issues/6034 explicitly confirms. Setting it can cause silent correctness issues. Only needed for non-native builds (e.g. some ollama ROCm builds). |
 | `PYTORCH_TUNABLEOP_ENABLED` | Causes slowdowns and display server crashes on gfx1151. https://github.com/ROCm/TheRock/issues/2987 explicitly unsets it. IgnatBeresnev's Docker repo removed it after testing. |
+| `MIOPEN_USER_DB_PATH` | `~/.config/miopen/` is already the default value. Setting it is a no-op. MIOpen cache location documented here for reference only. |
 
 ### Deferred (test individually later):
 
 | Variable | Status |
 |----------|--------|
 | `FLASH_ATTENTION_TRITON_AMD_ENABLE=1` | Mixed results for ComfyUI inference. One user reports no rendering time improvement. 19x speedup was for ML training, not inference. Requires flash-attn from main_perf branch. |
-| `HSA_USE_SVM=0` | Single source (https://github.com/ROCm/TheRock/issues/2945). Insufficient data. |
 
 ---
 
@@ -260,10 +265,11 @@ restore-dependencies` rebuilds deps from the nodes still in `custom_nodes/`.
 ```bash
 #!/bin/bash
 cd "$(dirname "$0")"
+unset HSA_OVERRIDE_GFX_VERSION
 HSA_ENABLE_SDMA=0 \
+HSA_USE_SVM=0 \
 HIP_VISIBLE_DEVICES=0 \
-PYTORCH_HIP_ALLOC_CONF="expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512" \
-MIOPEN_USER_DB_PATH="$HOME/.config/miopen/" \
+PYTORCH_HIP_ALLOC_CONF="backend:native,expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512" \
 ./python_embeded/bin/python -s ComfyUI/main.py \
   --disable-mmap --use-pytorch-cross-attention --fp32-vae \
   --highvram --disable-smart-memory --listen 0.0.0.0

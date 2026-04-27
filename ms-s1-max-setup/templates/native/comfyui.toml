@@ -117,10 +117,11 @@ write_file = "{comfyui_root}/run_amd_gpu.sh"
 content = '''
 #!/bin/bash
 cd "$(dirname "$0")"
+unset HSA_OVERRIDE_GFX_VERSION
 HSA_ENABLE_SDMA=0 \
+HSA_USE_SVM=0 \
 HIP_VISIBLE_DEVICES=0 \
-PYTORCH_HIP_ALLOC_CONF="expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512" \
-MIOPEN_USER_DB_PATH="$HOME/.config/miopen/" \
+PYTORCH_HIP_ALLOC_CONF="backend:native,expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512" \
 ./python_embeded/bin/python -s ComfyUI/main.py \
   --disable-mmap \
   --use-pytorch-cross-attention \
