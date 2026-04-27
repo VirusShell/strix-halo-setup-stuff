@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
 
+## [0.10.3] — 2026-04-27
+
+### Fixed
+- **ComfyUI template: mkdir creates venv directory before uv.** Step 4
+  created `python_embeded/wheels/` via `mkdir -p`, which created the
+  parent directory as a side effect. `uv venv` then refused because the
+  directory existed but wasn't a venv. Moved `wheels/` creation to a
+  separate step after the venv is created.
+
 ## [0.10.2] — 2026-04-27
 
 ### Changed
