@@ -15,11 +15,24 @@ only — no pip, no venv.
 MS-S1_MAX/                              # Workspace root
 ├── TODO.md                             # Backlog: open items and ideas
 ├── CODEBASE_MAP.md                     # THIS FILE
-├── docs/                               # Research, plans, guides
-│   ├── ms-s1-max-setup-spec.md         # Original setup spec
-│   ├── service-management-ux-plan.md   # Plan: service action menus + bulk update
-│   ├── comfyui-gfx1151-setup-guide.md  # ComfyUI setup guide
-│   └── ...
+├── docs/                               # Documentation
+│   ├── gfx1151/                        # AMD Strix Halo (gfx1151) AI stack
+│   │   ├── setup-guide.md              # Full native install guide (ROCm + ComfyUI)
+│   │   ├── updated-brief.md            # Condensed standalone reference
+│   │   ├── addendum.md                 # Directory architecture, pre-install findings
+│   │   ├── guide-review-2026-04-25.md  # Open issues in the guide
+│   │   ├── flags-research.md           # ComfyUI launch flags for gfx1151
+│   │   ├── comfyui-reqs.txt            # ComfyUI requirements checklist
+│   │   ├── kyuz0-toolbox-analysis.md   # Abandoned Docker approach analysis
+│   │   └── install-session-notes.md    # Session notes (distrobox->native pivot)
+│   ├── setup-tool/                     # Setup tool design history
+│   │   ├── spec.md                     # Original spec (code is authoritative)
+│   │   ├── service-management-ux-plan.md
+│   │   ├── service-research.md         # Install sources & ports
+│   │   ├── audit-2026-04-24.md         # Post-implementation audit
+│   │   └── manual-step-audit-2026-04-26.md
+│   ├── fastflowlm.md                  # NPU runtime reference
+│   └── archive/                        # Compressed archives
 ├── scripts/                            # Standalone utility scripts
 │   └── remove-anythingllm.sh           # Complete AnythingLLM removal
 ├── research/                           # Research output
@@ -27,7 +40,6 @@ MS-S1_MAX/                              # Workspace root
 │   ├── fhs-service-filesystem-maps.md
 │   ├── fhs-service-paths-research.md
 │   └── lemonade-protecthome-research.md
-├── archive/                            # Archived analysis files
 │
 └── ms-s1-max-setup/                    # THE TOOL (self-contained)
     ├── setup.py                        # Entry point + main menu loop

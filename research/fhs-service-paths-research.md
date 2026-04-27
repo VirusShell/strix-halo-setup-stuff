@@ -239,7 +239,7 @@ are fine hidden. This is a convenience question, not a necessity.
 
 ## ComfyUI (Native — Special Case)
 
-See `docs/comfyui-gfx1151-addendum.md` and `docs/comfyui-gfx1151-updated-brief.md`
+See `docs/gfx1151/addendum.md` and `docs/gfx1151/updated-brief.md`
 for the full layout design and rationale.
 
 ComfyUI is a self-contained third-party app (not from apt) with heavy user

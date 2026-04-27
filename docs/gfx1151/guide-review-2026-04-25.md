@@ -1,8 +1,8 @@
 # ComfyUI gfx1151 Setup Guide — Review Findings
 
 **Reviewed:** 2026-04-25
-**Guide:** `docs/comfyui-gfx1151-setup-guide.md` (last updated 2026-04-23)
-**Cross-referenced against:** `research/comfyui-gfx1151-env-vars-and-flags.md`, `research/comfyui-model-directory-architecture.md`, `docs/comfyui-reqs.txt` (user-authored)
+**Guide:** `docs/gfx1151/setup-guide.md` (last updated 2026-04-23)
+**Cross-referenced against:** `research/comfyui-gfx1151-env-vars-and-flags.md`, `research/comfyui-model-directory-architecture.md`, `docs/gfx1151/comfyui-reqs.txt` (user-authored)
 
 ---
 

@@ -51,7 +51,7 @@ ms-s1-max-setup/
 ## Scope
 
 See the authoritative specification at
-`../docs/ms-s1-max-setup-spec.md` (outside the tool directory — development
+`../docs/setup-tool/spec.md` (outside the tool directory — development
 artifact, not shipped with the tool).
 
 **Not in scope:**
