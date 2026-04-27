@@ -4,10 +4,12 @@ Backlog of ideas, improvements, and known issues for ms-s1-max-setup.
 
 ## Open
 
-- [ ] **FHS overhaul**: Rework path management to follow Filesystem Hierarchy Standard per service type instead of single `infra_root`. `/srv/` for served data, `/opt/` for third-party packages, `/var/lib/` for service state, `/etc/` for configs. Home directory convenience symlink layer (`~/ai-stack/`). See discussion in session 2026-04-26.
-- [ ] **"Tell don't do" anti-pattern sweep**: 9 findings across templates and core modules where the tool tells the user to do something it should automate. Full audit at `docs/manual-step-audit-2026-04-26.md`. High-priority items: Lemonade auto-start + model dir config, Docker group handling in compose.py, FastFlowLM Lemonade restart guard, headless mode inline switch.
+(none)
 
 ## Done
+
+- [x] **FHS path overhaul**: Replaced single `infra_root` with `[paths]` table — `compose_dir` (~/ai-stack/core) and `models_dir` (optional, validated against /home/). Auto-migration from pre-v0.10.0 configs. Shipped in v0.10.0.
+- [x] **"Tell don't do" anti-pattern sweep**: Automated 7 of 9 findings — Lemonade auto-start + extra_models_dir config, Docker render/video groups, FastFlowLM Lemonade restart guard, Traefik required_ports pre-check, ComfyUI dynamic gc_threshold, AnythingLLM outputs bind mount. Removed headless feature entirely (irrelevant for MS-S1 MAX). Dropped n8n hostname (#8) as user-decides-their-own-network-topology. Shipped in v0.10.0.
 
 - [x] **Better UX for already-installed services**: Three-path model (install / action menu / adopt), bulk update, native uninstall support via `[native.uninstall]` template sections, Docker dependency guard. Shipped in v0.7.0.
 - [x] **Infra root migration**: Warning-only approach — detects existing content at old path and shows migration hints before saving. Warns about baked-in distrobox paths. Shipped in v0.7.0.

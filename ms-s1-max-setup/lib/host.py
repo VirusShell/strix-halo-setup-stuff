@@ -1,4 +1,4 @@
-"""Host-level configuration: GRUB params, headless mode, directories, groups.
+"""Host-level configuration: GRUB params, directories, groups.
 
 The GRUB parser is the most safety-critical piece of the tool. Corrupting
 ``/etc/default/grub`` can render the machine unbootable, so the merge logic
@@ -481,66 +481,6 @@ def configure_kernel_params(
     return True
 
 
-# -- Headless setup -----------------------------------------------------------
-
-
-def configure_headless(cfg: dict) -> bool:
-    """Apply the headless-conversion steps from the spec."""
-    if cfg.get("host", {}).get("mode") != "headless":
-        ui.warn("Tool mode is 'desktop' — skip this option, or change mode in Settings.")
-        ui.pause()
-        return False
-
-    ui.section("Headless Setup")
-
-    if not detect.sshd_running():
-        ui.error(
-            "SSH service does not appear to be active. Do NOT disable the "
-            "desktop without working SSH — you will lose access to the machine."
-        )
-        ui.pause()
-        return False
-
-    print(
-        "This converts the machine to a headless, multi-user target:\n"
-        "  - systemctl set-default multi-user.target\n"
-        "  - systemctl disable gdm\n\n"
-        "RAM savings are under 1 GB on a 128 GB system — this is primarily\n"
-        "useful for reducing attack surface, not for performance.\n\n"
-        "Reversal: systemctl set-default graphical.target\n"
-    )
-    if not ui.prompt_yes_no("Proceed with the core conversion?", default=False):
-        return False
-
-    try:
-        utils.run_sudo(["systemctl", "set-default", "multi-user.target"], capture=False)
-        utils.run_sudo(["systemctl", "disable", "gdm"], capture=False, check=False)
-    except utils.CommandError as exc:
-        ui.error(str(exc))
-        return False
-
-    remove_snap = ui.prompt_yes_no(
-        "Also remove snap packages and the GNOME desktop? (aggressive)", default=False
-    )
-    if remove_snap:
-        ui.info(
-            "Snap/GNOME removal is destructive and distro-specific. "
-            "Refer to docs/operations.md rather than automating blindly — the "
-            "tool intentionally does not perform this step on your behalf."
-        )
-
-    disable_extras = ui.prompt_yes_no(
-        "Disable bluetooth and cups?", default=False
-    )
-    if disable_extras:
-        for unit in ("bluetooth", "cups"):
-            utils.run_sudo(["systemctl", "disable", unit], capture=False, check=False)
-
-    ui.info("Headless conversion applied. A reboot (or full logout) is recommended.")
-    ui.pause()
-    return True
-
-
 # -- Directory structure ------------------------------------------------------
 
 
@@ -562,7 +502,7 @@ def _group_exists(name: str) -> bool:
         return False
 
 
-def _setup_shared_group(group: str, root: Path, subdirs: list[str]) -> bool:
+def _setup_shared_group(group: str, dirs: list[Path]) -> bool:
     """Create group, add user, create dirs with setgid. Returns True on success."""
     user = utils.current_user()
 
@@ -582,11 +522,11 @@ def _setup_shared_group(group: str, root: Path, subdirs: list[str]) -> bool:
             ui.error(f"Failed to add {user} to '{group}': {exc}")
             return False
 
-    all_dirs = [str(root)] + [str(root / s) for s in subdirs]
+    str_dirs = [str(d) for d in dirs]
     try:
-        utils.run_sudo(["mkdir", "-p", *all_dirs], capture=False)
-        utils.run_sudo(["chown", f"{user}:{group}", *all_dirs], capture=False)
-        utils.run_sudo(["chmod", "2775", *all_dirs], capture=False)
+        utils.run_sudo(["mkdir", "-p", *str_dirs], capture=False)
+        utils.run_sudo(["chown", f"{user}:{group}", *str_dirs], capture=False)
+        utils.run_sudo(["chmod", "2775", *str_dirs], capture=False)
     except utils.CommandError as exc:
         ui.error(f"Failed to set up directory permissions: {exc}")
         return False
@@ -594,59 +534,112 @@ def _setup_shared_group(group: str, root: Path, subdirs: list[str]) -> bool:
     return True
 
 
-def create_directories(cfg: dict) -> bool:
-    """Create the infrastructure directory tree from the user's config."""
-    root = utils.expand_path(cfg["host"]["infra_root"])
-    subdirs = ["core", "models", "data"]
-    needs_sudo = not _is_under_home(root)
-    group = cfg["host"].get("group", "ai-stack")
-
-    ui.section("Directory Structure")
-    print(f"Root: {root}")
-    for sub in subdirs:
-        print(f"  will ensure: {root / sub}")
-    if needs_sudo:
-        print(f"\n  Path is outside $HOME — will use sudo with group '{group}'.")
-        print(f"  Directories will be owned by {utils.current_user()}:{group}")
-        print("  with setgid (2775) so new files inherit the group.")
-    print()
-
-    if not ui.prompt_yes_no("Create directories?", default=True):
-        return False
-
-    if needs_sudo:
-        if not _setup_shared_group(group, root, subdirs):
+def _create_dir(path: Path, group: str) -> bool:
+    """Create a single directory, using sudo + shared group if outside $HOME."""
+    if _is_under_home(path):
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            ui.error(f"Failed to create {path}: {exc}")
             return False
     else:
-        try:
-            root.mkdir(parents=True, exist_ok=True)
-            for sub in subdirs:
-                (root / sub).mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            ui.error(f"Failed to create directories: {exc}")
+        if not _setup_shared_group(group, [path]):
             return False
-
-    _write_layout_readme(root, cfg)
-    ui.info(f"Infrastructure directories ready under {root}.")
-    if needs_sudo and not detect.user_in_group(group):
-        ui.warn("Log out and back in for group membership to take effect.")
-    ui.pause()
     return True
 
 
-def _write_layout_readme(root: Path, cfg: dict) -> None:
-    readme = root / "README.md"
-    if readme.exists():
+def create_directories(cfg: dict) -> tuple[bool, dict]:
+    """Create compose_dir, optionally configure models_dir, and offer symlinks.
+
+    Returns ``(success, cfg)`` — cfg may be updated if the user configures a
+    models directory during this flow.
+    """
+    paths = cfg.get("paths", {})
+    compose_dir = utils.expand_path(paths.get("compose_dir", "~/ai-stack/core"))
+    models_raw = paths.get("models_dir", "")
+    group = cfg["host"].get("group", "ai-stack")
+
+    ui.section("Directory Structure")
+
+    # 1. Compose directory — always created
+    print(f"Compose directory: {compose_dir}")
+    compose_sudo = not _is_under_home(compose_dir)
+    if compose_sudo:
+        print(f"  Outside $HOME — will use sudo with group '{group}'.")
+
+    # 2. Models directory — optional
+    models_dir = None
+    if models_raw:
+        models_dir = utils.expand_path(models_raw)
+        print(f"Models directory: {models_dir}")
+        if not _is_under_home(models_dir):
+            print(f"  Outside $HOME — will use sudo with group '{group}'.")
+    else:
+        print()
+        if ui.prompt_yes_no(
+            "Configure a shared models directory? (e.g., /srv/ai-stack/models)",
+            default=False,
+        ):
+            suggested = "/srv/ai-stack/models"
+            models_raw = ui.prompt_dir_path(
+                "Models directory", default=suggested, must_be_under_home=False,
+            )
+            models_dir = utils.expand_path(models_raw)
+            if _is_under_home(models_dir):
+                ui.error(
+                    "Lemonade Server runs with ProtectHome=yes — it cannot "
+                    "access paths under /home/. Setting this path would break "
+                    "the service. Choose a path outside /home/."
+                )
+                ui.pause()
+                return False, cfg
+            cfg.setdefault("paths", {})["models_dir"] = models_raw
+
+    print()
+    if not ui.prompt_yes_no("Create directories?", default=True):
+        return False, cfg
+
+    if not _create_dir(compose_dir, group):
+        return False, cfg
+
+    if models_dir and not _create_dir(models_dir, group):
+        return False, cfg
+
+    ui.info(f"Compose directory ready at {compose_dir}.")
+    if models_dir:
+        ui.info(f"Models directory ready at {models_dir}.")
+
+    if (compose_sudo or (models_dir and not _is_under_home(models_dir))) \
+            and not detect.user_in_group(group):
+        ui.warn("Log out and back in for group membership to take effect.")
+
+    # 3. Offer Lemonade config symlink
+    _offer_lemonade_symlink()
+
+    ui.pause()
+    return True, cfg
+
+
+def _offer_lemonade_symlink() -> None:
+    """Offer a convenience symlink for the Lemonade config file."""
+    lemonade_config = Path("/var/lib/lemonade/.cache/lemonade/config.json")
+    link_path = utils.expand_path("~/ai-stack/lemonade/config.json")
+    if not lemonade_config.exists():
         return
-    readme.write_text(
-        "# AI Stack\n\n"
-        "Directory layout created by ms-s1-max-setup:\n\n"
-        "- `core/`   — core infrastructure compose files\n"
-        "- `models/` — shared model storage (mounted into services)\n"
-        "- `data/`   — persistent service data\n\n"
-        f"Mode: {cfg['host']['mode']}\n",
-        encoding="utf-8",
-    )
+    if link_path.exists() or link_path.is_symlink():
+        return
+    if not ui.prompt_yes_no(
+        f"Create convenience symlink for Lemonade config?\n"
+        f"  {link_path} -> {lemonade_config}",
+        default=True,
+    ):
+        return
+    try:
+        link_path.parent.mkdir(parents=True, exist_ok=True)
+        link_path.symlink_to(lemonade_config)
+        ui.info(f"Symlink created: {link_path}")
+    except OSError as exc:
+        ui.warn(f"Could not create symlink: {exc}")
 
 
 # -- User groups --------------------------------------------------------------

@@ -11,7 +11,10 @@ Open: http://localhost:{port}/
 
 On first load you'll configure the LLM provider (point it at your
 Lemonade Server on 13305 if you installed it), embedding model, and vector
-store. Document collections live under the 'anythingllm_storage' volume.
+store.
+
+Documents: upload via the web UI (drag-and-drop in the workspace).
+Outputs:   ~/ai-stack/anythingllm/outputs/
 
 If you plan to pair AnythingLLM with Lemonade Server, set the OpenAI-
 compatible endpoint to:
@@ -21,6 +24,7 @@ compatible endpoint to:
 
 [docker_compose]
 filename = "docker-compose.yml"
+pre_create_dirs = ["{home}/ai-stack/anythingllm/outputs"]
 body = '''
 services:
   anythingllm:
@@ -35,7 +39,7 @@ services:
     volumes:
       - anythingllm_storage:/app/server/storage
       - anythingllm_hotdir:/app/collector/hotdir
-      - anythingllm_outputs:/app/collector/outputs
+      - {home}/ai-stack/anythingllm/outputs:/app/collector/outputs
     cap_add:
       - SYS_ADMIN
     extra_hosts:
@@ -44,5 +48,4 @@ services:
 volumes:
   anythingllm_storage:
   anythingllm_hotdir:
-  anythingllm_outputs:
 '''

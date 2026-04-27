@@ -74,10 +74,11 @@ content = """
 *    hard    memlock    unlimited
 """
 
-# Restart Lemonade so it picks up the NPU backend. Optional — the user
-# may not have Lemonade installed yet.
+# Restart Lemonade so it picks up the NPU backend. Automatically skipped
+# when lemonade-server is not installed.
 [[native.steps]]
-optional = "Restart Lemonade Server to pick up NPU support? (Skip if Lemonade is not installed.)"
+optional = "Restart Lemonade Server to pick up NPU support?"
+skip_if = ["bash", "-c", "! systemctl cat lemonade-server.service >/dev/null 2>&1"]
 cmd = ["sudo", "systemctl", "restart", "lemonade-server"]
 
 [native.uninstall]

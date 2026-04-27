@@ -20,6 +20,8 @@ Research entries in `research/` follow the entry format from `D:\ai\the-archive\
 
 ### ComfyUI Research
 
+- `research/fhs-service-filesystem-maps.md` — Complete path inventory for all 12 services (config, data, models, logs, runtime)
+- `research/fhs-service-paths-research.md` — FHS analysis: what needs to change, what's fine as-is
 - `research/comfyui-gfx1151-env-vars-and-flags.md` — Verified env vars and launch flags for gfx1151 (7+ sources cross-referenced)
 - `research/comfyui-model-directory-architecture.md` — folder_paths.py architecture, extra_model_paths.yaml, Manager download integration
 - `docs/comfyui-guide-review-2026-04-25.md` — 19 issues found in `docs/comfyui-gfx1151-setup-guide.md`, with fixes

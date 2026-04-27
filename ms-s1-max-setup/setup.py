@@ -66,18 +66,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def run_host_menu(tool_root, cfg, state):
     """Option 2 — host configuration submenu."""
     while True:
-        mode = cfg["host"]["mode"]
         items = [
             ("1", "Kernel Parameters", "TTM memory, IOMMU check, GPU/firmware readings",
              state["host"].get("kernel_params")),
-            ("2", "Headless Setup", "Disable GUI — reduces attack surface",
-             state["host"].get("headless")),
-            ("3", "Directory Structure", "Create infrastructure directories",
+            ("2", "Directory Structure", "Create infrastructure directories",
              state["host"].get("directories")),
-            ("4", "User Groups", "Docker, render, video group membership",
+            ("3", "User Groups", "Docker, render, video group membership",
              state["host"].get("groups")),
-            ("5", "Mode", f"Currently: {mode}. Toggle headless/desktop preference.",
-             None),
             ("b", "Back", "", None),
         ]
         choice = ui.render_menu("Host Configuration", items)
@@ -88,16 +83,13 @@ def run_host_menu(tool_root, cfg, state):
                 state = config_mod.mark_host_done(tool_root, state, "kernel_params")
                 state = config_mod.set_reboot_pending(tool_root, state, True)
         elif choice == "2":
-            if host_mod.configure_headless(cfg):
-                state = config_mod.mark_host_done(tool_root, state, "headless")
-        elif choice == "3":
-            if host_mod.create_directories(cfg):
+            ok, cfg = host_mod.create_directories(cfg)
+            if ok:
+                config_mod.save_config(tool_root, cfg)
                 state = config_mod.mark_host_done(tool_root, state, "directories")
-        elif choice == "4":
+        elif choice == "3":
             if host_mod.add_user_groups():
                 state = config_mod.mark_host_done(tool_root, state, "groups")
-        elif choice == "5":
-            cfg = _prompt_and_save_mode(tool_root, cfg)
 
 
 def run_services_menu(tool_root, cfg, state):
@@ -187,7 +179,6 @@ def run_status(tool_root, cfg, state):
     ui.section("Host Configuration")
     for key, label in [
         ("kernel_params", "Kernel parameters"),
-        ("headless", "Headless setup"),
         ("directories", "Directory structure"),
         ("groups", "User groups"),
     ]:
@@ -212,84 +203,56 @@ def run_status(tool_root, cfg, state):
     return cfg, state
 
 
-def _prompt_and_save_mode(tool_root, cfg):
-    """Prompt for headless/desktop mode and persist. Returns updated cfg."""
-    new_mode = ui.prompt_choice(
-        "Mode", choices=["headless", "desktop"], default=cfg["host"]["mode"]
-    )
-    cfg["host"]["mode"] = new_mode
-    config_mod.save_config(tool_root, cfg)
-    ui.info(f"Mode set to {new_mode}.")
-    ui.pause()
-    return cfg
-
-
-def _check_infra_root_content(root: Path) -> list[str]:
-    """Return human-readable descriptions of content found under *root*."""
-    findings: list[str] = []
-    for subdir in ("core", "models", "data"):
-        path = root / subdir
-        if path.is_dir() and any(path.iterdir()):
-            findings.append(f"{path} (non-empty)")
-    return findings
-
-
-def _change_infra_root(tool_root: Path, cfg: dict, state: dict) -> dict:
-    """Prompt for new infra_root with migration warnings. Returns updated cfg."""
-    old_raw = cfg["host"]["infra_root"]
-    new_raw = ui.prompt_dir_path(
-        "New infrastructure directory",
-        default=old_raw,
-        must_be_under_home=False,
-    )
-    old_expanded = utils.expand_path(old_raw)
-    new_expanded = utils.expand_path(new_raw)
-
-    if old_expanded == new_expanded:
-        ui.info("No change.")
-        ui.pause()
-        return cfg
-
-    findings = _check_infra_root_content(old_expanded)
-    if findings:
-        ui.warn("Existing content detected at the current infrastructure root:")
-        for f in findings:
-            print(f"    {f}")
-        print()
-        ui.info(
-            "The tool will use the new path for future installs. "
-            "Existing files will NOT be moved automatically."
-        )
-        ui.info(
-            f"To migrate manually:  mv {old_expanded}/* {new_expanded}/"
-        )
-
-        templates = services_mod.load_all(tool_root / "templates")
-        tracked_distrobox = [
-            svc.distrobox.get("container_name", svc.name)
-            for svc in templates
-            if svc.install_method == "distrobox"
-            and state.get("installed", {}).get(svc.name)
+def _change_paths(tool_root: Path, cfg: dict) -> dict:
+    """Submenu for changing compose_dir and models_dir. Returns updated cfg."""
+    paths = cfg.get("paths", {})
+    while True:
+        compose_raw = paths.get("compose_dir", "~/ai-stack/core")
+        models_raw = paths.get("models_dir", "")
+        items = [
+            ("1", "Compose directory", f"Current: {compose_raw}", None),
+            ("2", "Models directory",
+             f"Current: {models_raw or '(not configured)'}", None),
+            ("b", "Back", "", None),
         ]
-        if tracked_distrobox:
-            names = ", ".join(tracked_distrobox)
-            ui.warn(
-                f"Distrobox container(s) ({names}) have paths baked in from "
-                "creation. To pick up the new root, remove and reinstall via "
-                "this tool (Services menu → select service → redeploy)."
-            )
-
-        print()
-        if not ui.prompt_yes_no("Proceed with changing infra_root?", default=False):
-            ui.info("No changes made.")
-            ui.pause()
+        choice = ui.render_menu("Paths", items)
+        if choice in ("b", "q"):
             return cfg
 
-    cfg["host"]["infra_root"] = new_raw
-    config_mod.save_config(tool_root, cfg)
-    ui.info(f"Infrastructure root set to {new_raw}.")
-    ui.pause()
-    return cfg
+        if choice == "1":
+            new_raw = ui.prompt_dir_path(
+                "Compose directory", default=compose_raw,
+                must_be_under_home=False,
+            )
+            if utils.expand_path(new_raw) != utils.expand_path(compose_raw):
+                cfg.setdefault("paths", {})["compose_dir"] = new_raw
+                config_mod.save_config(tool_root, cfg)
+                ui.info(f"Compose directory set to {new_raw}.")
+            else:
+                ui.info("No change.")
+            ui.pause()
+
+        elif choice == "2":
+            new_raw = ui.prompt_dir_path(
+                "Models directory (empty to clear)",
+                default=models_raw or "/srv/ai-stack/models",
+                must_be_under_home=False,
+            )
+            new_expanded = utils.expand_path(new_raw) if new_raw else None
+            if new_expanded and host_mod._is_under_home(new_expanded):
+                ui.error(
+                    "Lemonade Server runs with ProtectHome=yes — it cannot "
+                    "access paths under /home/. Choose a path outside /home/."
+                )
+                ui.pause()
+                continue
+            cfg.setdefault("paths", {})["models_dir"] = new_raw
+            config_mod.save_config(tool_root, cfg)
+            if new_raw:
+                ui.info(f"Models directory set to {new_raw}.")
+            else:
+                ui.info("Models directory cleared.")
+            ui.pause()
 
 
 def run_settings(tool_root, cfg, state):
@@ -298,7 +261,7 @@ def run_settings(tool_root, cfg, state):
         log_status = "on" if cfg["logging"]["enabled"] else "off"
         items = [
             ("1", "View config.toml", "Print current tool configuration", None),
-            ("2", "Change infra root", f"Current: {cfg['host']['infra_root']}", None),
+            ("2", "Change paths", f"Compose: {cfg.get('paths', {}).get('compose_dir', '~/ai-stack/core')}", None),
             ("3", "View state.toml", "Print tool activity history", None),
             ("4", "Logging", f"Currently: {log_status}", None),
             ("5", "Reset tool state", "Remove state.toml (confirmation required)", None),
@@ -311,7 +274,7 @@ def run_settings(tool_root, cfg, state):
             ui.print_file(tool_root / "config.toml")
             ui.pause()
         elif choice == "2":
-            cfg = _change_infra_root(tool_root, cfg, state)
+            cfg = _change_paths(tool_root, cfg)
         elif choice == "3":
             ui.print_file(tool_root / "state.toml")
             ui.pause()
@@ -421,7 +384,7 @@ def main_menu(tool_root: Path) -> int:
             )
             print()
         items = [
-            ("1", "Host", "Kernel params, headless, directories, groups, mode", None),
+            ("1", "Host", "Kernel params, directories, groups", None),
             ("2", "Services", "Install and configure individual tools", None),
             ("3", "Status", "What's installed and current system state", None),
             ("4", "Settings", "Tool configuration", None),
@@ -460,12 +423,10 @@ def onboarding(tool_root: Path):
     ui.section("Welcome")
     print(
         "MS-S1 MAX Setup Tool. First run — defaults written:\n"
-        f"  Infrastructure root: {cfg['host']['infra_root']}\n"
-        f"  Mode:                {cfg['host']['mode']}\n"
+        f"  Compose directory: {cfg['paths']['compose_dir']}\n"
         "\n"
-        "Change either from the menus when you're ready:\n"
-        "  • Host → Mode to switch between headless and desktop\n"
-        "  • Settings → Change infra root to pick a different directory\n"
+        "Change from the menus when you're ready:\n"
+        "  • Settings → Change paths to configure directories\n"
     )
     ui.pause()
     return cfg, state

@@ -9,26 +9,28 @@ detect_systemd_unit = "lemonade-server.service"
 
 post_install_notes = """
 Default port: {port} (web UI and API).
+The service has been enabled and started automatically.
 
-Start the server:
-  sudo systemctl enable --now lemonade-server
 Verify:
   systemctl status lemonade-server
   lemonade status
 Web UI:
   http://localhost:{port}
 
-Because the PPA ships a systemd unit, the server auto-starts on boot once
-enabled, and 'sudo apt-get upgrade' will pull future releases.
+The PPA ships a systemd unit — the server auto-starts on boot and
+'sudo apt-get upgrade' will pull future releases.
 
 Model access
 ------------
 The lemonade user was added to the '{group}' group so the service can read
-models under {infra_root}/models/ without disabling systemd's ProtectHome
-sandbox. Place .gguf files there and set extra_models_dir:
+shared models without disabling systemd's ProtectHome sandbox. If you
+configured a shared models directory ({models_dir_display}), Lemonade may
+already be set up to scan it. To configure or change it manually:
 
-  sudo -u lemonade lemonade config set extra_models_dir {infra_root}/models
+  sudo -u lemonade lemonade config set extra_models_dir /path/to/models
   sudo systemctl restart lemonade-server
+
+Note: the path MUST be outside /home/ (ProtectHome constraint).
 
 NPU support
 -----------
@@ -54,11 +56,30 @@ cmd = ["sudo", "apt-get", "update"]
 cmd = ["sudo", "apt-get", "install", "-y", "lemonade-server"]
 
 # The lemonade service user needs read access to the shared model directory.
-# Adding it to the infra group (default: ai-stack) lets it see {infra_root}/models/
+# Adding it to the infra group (default: ai-stack) lets it see shared models
 # without weakening systemd's ProtectHome sandbox.
 [[native.steps]]
 cmd = ["sudo", "usermod", "-aG", "{group}", "lemonade"]
 optional = "Add lemonade user to '{group}' group for model directory access?"
+
+# Point Lemonade at the shared models directory. Only offered when the user
+# has configured a models_dir in the tool's path settings.
+[[native.steps]]
+optional = "Configure Lemonade to scan shared models directory ({models_dir_display})?"
+requires_var = "models_dir"
+cmd = ["sudo", "-u", "lemonade", "lemonade", "config", "set", "extra_models_dir", "{models_dir}"]
+
+# If we just changed config and the service is already running (reinstall),
+# restart to pick up the change. Skipped on fresh install (not yet active).
+[[native.steps]]
+requires_var = "models_dir"
+skip_if = ["bash", "-c", "! systemctl is-active --quiet lemonade-server.service"]
+cmd = ["sudo", "systemctl", "restart", "lemonade-server"]
+
+# Enable and start the service (idempotent — skipped if already active).
+[[native.steps]]
+cmd = ["sudo", "systemctl", "enable", "--now", "lemonade-server"]
+skip_if = ["systemctl", "is-active", "--quiet", "lemonade-server.service"]
 
 [native.uninstall]
 packages = ["lemonade-server"]

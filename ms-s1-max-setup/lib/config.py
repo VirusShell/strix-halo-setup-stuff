@@ -34,7 +34,7 @@ __all__ = [
 ]
 
 
-TOOL_VERSION = "0.9.0"
+TOOL_VERSION = "0.10.0"
 
 CONFIG_FILENAME = "config.toml"
 STATE_FILENAME = "state.toml"
@@ -47,9 +47,11 @@ def default_config() -> dict:
     return {
         "tool": {"version": TOOL_VERSION},
         "host": {
-            "mode": "headless",
-            "infra_root": "/srv/ai-stack",
             "group": "ai-stack",
+        },
+        "paths": {
+            "compose_dir": "~/ai-stack/core",
+            "models_dir": "",
         },
         "ports": {},
         "logging": {
@@ -72,12 +74,32 @@ def default_state() -> dict:
 
 
 def load_config(tool_root: Path) -> dict:
-    """Read ``config.toml``, merging in any missing defaults."""
+    """Read ``config.toml``, merging in any missing defaults.
+
+    Handles migration from the pre-v0.10.0 ``host.infra_root`` layout to the
+    ``[paths]`` table.
+    """
     path = Path(tool_root) / CONFIG_FILENAME
     data = _read_toml(path) if path.exists() else {}
     cfg = _deep_merge(default_config(), data)
     cfg["tool"]["version"] = TOOL_VERSION
+    cfg["_migrated"] = _migrate_infra_root(cfg)
     return cfg
+
+
+def _migrate_infra_root(cfg: dict) -> bool:
+    """One-time migration: ``host.infra_root`` → ``paths.compose_dir``.
+
+    Returns ``True`` when migration was performed (caller should save).
+    """
+    old_root = cfg.get("host", {}).pop("infra_root", None)
+    if old_root is None:
+        return False
+    paths = cfg.setdefault("paths", {})
+    default_compose = default_config()["paths"]["compose_dir"]
+    if paths.get("compose_dir", default_compose) == default_compose:
+        paths["compose_dir"] = f"{old_root}/core"
+    return True
 
 
 def load_state(tool_root: Path) -> dict:
@@ -103,7 +125,8 @@ def load_or_init(tool_root: Path) -> tuple[dict, dict, bool]:
     config_missing = not (tool_root / CONFIG_FILENAME).exists()
     cfg = load_config(tool_root)
     state = load_state(tool_root)
-    if config_missing and not first_run:
+    migrated = cfg.pop("_migrated", False)
+    if (config_missing and not first_run) or migrated:
         save_config(tool_root, cfg)
     return cfg, state, first_run
 

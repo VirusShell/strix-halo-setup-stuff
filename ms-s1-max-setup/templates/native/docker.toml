@@ -18,7 +18,7 @@ and back in (or reboot) for this to take effect.
 # Substitution variables available in cmd/write_file entries:
 #   {architecture}      — e.g. "amd64"
 #   {ubuntu_codename}   — e.g. "noble" (24.04), "oracular" (25.10)
-#   {home}, {port}, {infra_root}
+#   {home}, {port}, {compose_dir}, {models_dir}, {group}
 
 [[native.steps]]
 cmd = ["sudo", "apt-get", "update"]

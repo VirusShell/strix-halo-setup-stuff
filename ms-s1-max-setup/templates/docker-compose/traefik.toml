@@ -5,6 +5,7 @@ description = "Reverse proxy (useful once you run multiple web-facing services)"
 install_method = "docker-compose"
 default_port = 8080  # dashboard port — overridable. 80/443 are not overridden.
 detect_container = "traefik"
+required_ports = [80, 443]
 
 post_install_notes = """
 Dashboard: http://localhost:{port}/dashboard/

@@ -1,11 +1,11 @@
 # Codebase Map — ms-s1-max-setup
 
-Last updated: 2026-04-25 | Tool version: 0.9.0
+Last updated: 2026-04-26 | Tool version: 0.10.0
 
 ## Project Overview
 
 Interactive CLI setup tool for the Minisforum MS-S1 MAX on Ubuntu. Configures
-host-level settings (kernel params, headless mode, user groups) and installs
+host-level settings (kernel params, directories, user groups) and installs
 services via Docker Compose, native apt, or distrobox. Python 3.12+, stdlib
 only — no pip, no venv.
 
@@ -20,8 +20,12 @@ MS-S1_MAX/                              # Workspace root
 │   ├── service-management-ux-plan.md   # Plan: service action menus + bulk update
 │   ├── comfyui-gfx1151-setup-guide.md  # ComfyUI setup guide
 │   └── ...
+├── scripts/                            # Standalone utility scripts
+│   └── remove-anythingllm.sh           # Complete AnythingLLM removal
 ├── research/                           # Research output
 │   ├── fastflowlm-integration-research.md
+│   ├── fhs-service-filesystem-maps.md
+│   ├── fhs-service-paths-research.md
 │   └── lemonade-protecthome-research.md
 ├── archive/                            # Archived analysis files
 │
@@ -35,7 +39,7 @@ MS-S1_MAX/                              # Workspace root
     │   ├── services.py                 # Template loading, detection, install dispatch
     │   ├── compose.py                  # Docker Compose service installer
     │   ├── detect.py                   # Live system inspection (ports, docker, systemd, etc.)
-    │   ├── host.py                     # GRUB params, headless, directories, groups
+    │   ├── host.py                     # GRUB params, directories, groups
     │   ├── utils.py                    # Subprocess wrappers, backup, path helpers
     │   ├── logger.py                   # Session log file (one per run)
     │   └── __init__.py                 # (empty)
@@ -73,15 +77,16 @@ MS-S1_MAX/                              # Workspace root
 - `main()` → parse args, configure colors, init logger, enter `main_menu()`
 - `main_menu()` → persistent loop: Host | Services | Status | Settings | Quit
 - `onboarding()` → first-run welcome, writes default config + state
-- Submenu handlers: `run_host_menu()`, `run_services_menu()`, `run_status()`, `run_settings()`, `run_logging_settings()`, `_run_bulk_update()`, `_change_infra_root()`
+- Submenu handlers: `run_host_menu()`, `run_services_menu()`, `run_status()`, `run_settings()`, `run_logging_settings()`, `_run_bulk_update()`, `_change_paths()`
 - Each handler takes `(tool_root, cfg, state)`, returns `(cfg, state)`
 
 ### `lib/config.py` — Configuration Persistence
 
-- **Version**: `TOOL_VERSION = "0.9.0"`
+- **Version**: `TOOL_VERSION = "0.10.0"`
 - **Files**: `config.toml` (user prefs) + `state.toml` (activity log), both inside tool directory
-- **Read**: `load_or_init()` → `(config, state, first_run)`. Deep-merges with defaults.
+- **Read**: `load_or_init()` → `(config, state, first_run)`. Deep-merges with defaults. Runs `_migrate_infra_root()` on load and auto-saves if migration occurred.
 - **Write**: Custom TOML emitter (stdlib has no writer). Flat tables only.
+- **Migration**: `_migrate_infra_root()` — one-time conversion of `host.infra_root` → `paths.compose_dir`. Returns bool; `load_or_init()` saves if True.
 - **State mutations** (each saves to disk immediately):
   - `mark_installed(tool_root, state, service_name)` → `state["installed"][name] = iso_date`
   - `unmark_installed(tool_root, state, service_name)` → removes from `state["installed"]`
@@ -93,11 +98,12 @@ MS-S1_MAX/                              # Workspace root
 **config.toml shape:**
 ```toml
 [tool]
-version = "0.9.0"
+version = "0.10.0"
 [host]
-mode = "headless"              # or "desktop"
-infra_root = "/srv/ai-stack"   # user-changeable; default changed from ~/ai-stack in v0.8.0
-group = "ai-stack"             # shared group for non-home infra_root dirs
+group = "ai-stack"             # shared group for non-home dirs
+[paths]
+compose_dir = "~/ai-stack/core"  # docker-compose files live here
+models_dir = ""                  # optional; validated not under /home/
 [ports]                        # per-service port overrides
 [logging]
 enabled = true
@@ -117,7 +123,7 @@ kernel_params = "2026-04-20"
 ### `lib/services.py` — Template Loader + Install Dispatch
 
 **Key types:**
-- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `source_path`, `menu_index`
+- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `required_ports` (list[int]), `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `source_path`, `menu_index`
 - `DetectedStatus` dataclass — `is_installed`, `tracked`, `badge`, `detail`
 
 **Key functions:**
@@ -129,19 +135,22 @@ kernel_params = "2026-04-20"
   - **Path C** (untracked): Adopt prompt — `mark_installed()` to start tracking
 - `update_service(svc, tool_root, cfg, state, *, skip_apt_update=False)` → dispatch by method: compose→pull+up, native→custom steps or apt upgrade, distrobox→distrobox upgrade
 - `uninstall_service(svc, tool_root, cfg, state, *, templates=None)` → dispatch by method with Docker dependency guard. Calls `unmark_installed()` on success.
-- `_template_ctx(cfg, port, vars)` → substitution context: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{infra_root}`, `{group}`, plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
-- `_run_native_steps(svc_name, steps, ctx, *, phase)` → shared step runner for install, update, and uninstall phases
+- `_template_ctx(cfg, port, vars)` → substitution context: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
+- `_run_native_steps(svc_name, steps, ctx, *, phase)` → shared step runner for install, update, and uninstall phases. Supports `requires_var` modifier — skips step when named variable is empty/falsy.
 - `_install_native()` → builds context, delegates to `_run_native_steps()`
 - `_install_distrobox()` → ensures prereqs (auto-installs distrobox+podman), pre-creates volume host dirs, runs `distrobox create`
 
 ### `lib/compose.py` — Docker Compose Installer
 
-- `install_compose_service(svc, tool_root, cfg, port)`:
-  1. Expand `infra_root` from config
-  2. Create `{infra_root}/core/{svc.name}/`
-  3. Format compose body with `{port}`, `{infra_root}`, `{home}`
-  4. Backup existing file, write new one
-  5. `docker compose pull` + `docker compose up -d`
+- `ensure_docker(tool_root, cfg, state)` — ensures Docker is available; auto-adds user to docker, render, video groups with combined logout warning.
+- `_resolve_compose_dir(cfg)` — reads `paths.compose_dir` from config (default `~/ai-stack/core`).
+- `install_compose_service(svc, tool_root, cfg, port, state)`:
+  1. Resolve `compose_dir` from `[paths]` config
+  2. Create `{compose_dir}/{svc.name}/`
+  3. Create `pre_create_dirs` host directories (if template declares them)
+  4. Format compose body with `{port}`, `{compose_dir}`, `{home}`, `{infra_root}` (deprecated)
+  5. Backup existing file, write new one
+  6. `docker compose pull` + `docker compose up -d`
 - `update_compose_service(svc, tool_root, cfg)` — locates existing compose file, runs `docker compose pull` + `up -d`. Errors if compose file missing (needs redeploy).
 - `uninstall_compose_service(svc, tool_root, cfg, *, remove_data=False)` — runs `docker compose down` (with `-v` if `remove_data`). Does not delete compose dir from disk.
 
@@ -171,8 +180,8 @@ kernel_params = "2026-04-20"
   - `audit_iommu_params(cmdline)` → separate from merge; flags `iommu=off` / `amd_iommu=off` as NPU-breaking
   - `configure_kernel_params()` → interactive flow: system readings → merge → IOMMU audit → confirm → backup → write → update-grub
   - `extract_cmdline_default()`, `rewrite_grub_text()` — parse/rewrite `/etc/default/grub`
-- `configure_headless()` — SSH guard, `multi-user.target`, disable gdm, optional bluetooth/cups
-- `create_directories()` — creates `{infra_root}/{core,models,data}/` + README. For paths outside `$HOME`, uses sudo + shared group (from `cfg["host"]["group"]`) with setgid (2775).
+- `create_directories(cfg)` → `(bool, dict)` — creates `compose_dir` unconditionally, optionally offers `models_dir` with /home/ validation (ProtectHome constraint). Calls `_offer_lemonade_symlink()`. Returns updated cfg (models_dir may be set).
+- `_offer_lemonade_symlink()` — if Lemonade config exists at `/var/lib/lemonade/`, offers a convenience symlink into `~/ai-stack/lemonade/`.
 - `_is_under_home()`, `_group_exists()`, `_setup_shared_group()` — helpers for non-home directory creation with group permissions
 - `add_user_groups()` — adds current user to docker, render, video
 
@@ -206,7 +215,7 @@ Each service is a `.toml` file. Required fields: `name`, `display_name`, `catego
 **install_method values:**
 | Method | Template section | Installer | Storage |
 |--------|-----------------|-----------|---------|
-| `docker-compose` | `[docker_compose]` with `body` YAML | `compose.install_compose_service()` | `{infra_root}/core/{name}/docker-compose.yml` |
+| `docker-compose` | `[docker_compose]` with `body` YAML | `compose.install_compose_service()` | `{compose_dir}/{name}/docker-compose.yml` |
 | `native` | `[[native.steps]]` array | `services._install_native()` | System packages via apt |
 | `distrobox` | `[distrobox]` with `container_name`, `image`, `create_args` | `services._install_distrobox()` | Distrobox/podman container |
 
@@ -216,12 +225,17 @@ Each service is a `.toml` file. Required fields: `name`, `display_name`, `catego
 - `detect_distrobox` — distrobox list
 - `detect_cmd` — binary on PATH
 
+**Additional template-level fields (optional):**
+- `required_ports = [80, 443]` — ports that must be free before install (checked in `install_service()`, skipped during redeploy)
+- `[docker_compose] pre_create_dirs = ["{home}/ai-stack/foo/bar"]` — host directories created before compose up
+
 **Native step types:**
 ```toml
 [[native.steps]]
 cmd = ["sudo", "apt-get", "install", "-y", "pkg"]   # command execution
 skip_if = ["which", "pkg"]                           # skip if exits 0
 optional = "Enable feature?"                         # prompt; skip on decline
+requires_var = "models_dir"                          # skip if var is empty/falsy
 
 [[native.steps]]
 write_file = "/etc/apt/sources.list.d/foo.list"      # file write
@@ -281,16 +295,19 @@ User selects service number in Services menu
   → collect tracked services → single apt-get update → update each
 ```
 
-### infra_root Usage
+### Path Config Usage
 ```
-config.toml["host"]["infra_root"]  (default: "/srv/ai-stack")
-config.toml["host"]["group"]       (default: "ai-stack")
+config.toml["paths"]["compose_dir"]  (default: "~/ai-stack/core")
+config.toml["paths"]["models_dir"]   (default: "", optional)
+config.toml["host"]["group"]         (default: "ai-stack")
   → utils.expand_path() resolves ~ and env vars
-  → host.create_directories():
-      if under $HOME → simple mkdir (user-owned)
+  → host.create_directories(cfg):
+      compose_dir created always (user-owned or sudo+setgid)
+      models_dir offered optionally, validated not under /home/ (ProtectHome)
       if outside $HOME → sudo mkdir + shared group + setgid (2775)
-  → compose.install_compose_service() writes to: {root}/core/{svc.name}/
-  → Template substitution: {infra_root}, {group} placeholders in compose bodies, native steps
+  → compose._resolve_compose_dir(cfg) → writes to: {compose_dir}/{svc.name}/
+  → Template substitution: {compose_dir}, {models_dir}, {models_dir_display},
+    {group}, {infra_root} (deprecated alias for compose_dir parent)
 ```
 
 ### State Tracking
@@ -319,7 +336,7 @@ detect_status() combines both:
 | Portainer | docker-compose | Infrastructure | container: portainer |
 | Traefik | docker-compose | Networking | container: traefik |
 | n8n | docker-compose | Automation | container: n8n |
-| AnythingLLM | docker-compose | AI/ML | container: anything-llm |
+| AnythingLLM | docker-compose | Knowledge & Automation | container: anythingllm |
 | Netdata | docker-compose | Monitoring | container: netdata |
 
 ## Tests
@@ -336,4 +353,4 @@ detect_status() combines both:
 - **State mutations save immediately** to disk
 - **Backups** stored under `<tool_root>/backups/` before any file overwrite
 - **ANSI colors** auto-disabled off-TTY via `ui.configure_colors()`
-- **Template substitution** uses Python str.format() — keys: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{infra_root}`, `{group}`, plus `[vars]`
+- **Template substitution** uses Python str.format() — keys: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, plus `[vars]`

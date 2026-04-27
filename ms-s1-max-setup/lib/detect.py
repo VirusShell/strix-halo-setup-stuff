@@ -300,10 +300,6 @@ def systemd_unit_active(unit: str) -> bool:
     return result.returncode == 0
 
 
-def sshd_running() -> bool:
-    return systemd_unit_active("ssh") or systemd_unit_active("sshd")
-
-
 # -- Summary and issues -------------------------------------------------------
 
 
@@ -353,7 +349,4 @@ def brief_environment_line(cfg: dict) -> str:
     kernel = kernel_version()
     if kernel:
         bits.append(f"Kernel {kernel}")
-    mode = cfg.get("host", {}).get("mode", "")
-    if mode:
-        bits.append(mode.capitalize())
     return " · ".join(bits) if bits else ""

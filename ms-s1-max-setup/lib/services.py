@@ -75,6 +75,7 @@ class ServiceTemplate:
     description: str
     install_method: str
     default_port: int | None = None
+    required_ports: list[int] = field(default_factory=list)
     detect_container: str | None = None
     detect_systemd_unit: str | None = None
     detect_distrobox: str | None = None
@@ -128,6 +129,7 @@ def _parse_template(path: Path) -> ServiceTemplate:
         description=data["description"],
         install_method=data["install_method"],
         default_port=data.get("default_port"),
+        required_ports=data.get("required_ports", []),
         detect_container=data.get("detect_container"),
         detect_systemd_unit=data.get("detect_systemd_unit"),
         detect_distrobox=data.get("detect_distrobox"),
@@ -334,6 +336,20 @@ def install_service(
     # Path A — Normal install (also reached after successful redeploy teardown)
     is_redeploy = locals().get("is_redeploy", False)
     port = _resolve_port(svc, cfg, tool_root, skip_collision_check=is_redeploy)
+
+    if svc.required_ports and not is_redeploy:
+        blocked = []
+        for rp in svc.required_ports:
+            if detect.port_in_use(rp):
+                holder = detect.what_uses_port(rp) or "unknown"
+                blocked.append((rp, holder))
+        if blocked:
+            ui.error("Required ports are not available:")
+            for rp, holder in blocked:
+                print(f"  Port {rp}: held by {holder}")
+            ui.info("Free these ports before installing.")
+            ui.pause()
+            return False, state
 
     if not ui.prompt_yes_no(
         f"Install {svc.display_name}?", default=False
@@ -630,7 +646,7 @@ def _resolve_port(
 # {ubuntu_codename}, {infra_root}, plus any keys from the template's [vars].
 
 
-_NATIVE_STEP_KEYS = {"cmd", "write_file", "content", "sudo", "optional", "skip_if", "append"}
+_NATIVE_STEP_KEYS = {"cmd", "write_file", "content", "sudo", "optional", "skip_if", "append", "requires_var"}
 
 
 def _template_ctx(
@@ -645,14 +661,23 @@ def _template_ctx(
     so far, so later vars can reference earlier ones (TOML preserves key
     order).
     """
+    mem = detect.total_memory_gb()
+    paths = cfg.get("paths", {})
+    compose_dir = utils.expand_path(paths.get("compose_dir", "~/ai-stack/core"))
+    models_raw = paths.get("models_dir", "")
+    models_dir = str(utils.expand_path(models_raw)) if models_raw else ""
     ctx = {
         "port": port if port is not None else "",
         "home": str(Path.home()),
         "user": utils.current_user(),
         "architecture": detect.dpkg_architecture() or "",
         "ubuntu_codename": detect.ubuntu_codename() or "",
-        "infra_root": str(utils.expand_path(cfg["host"]["infra_root"])),
+        "compose_dir": str(compose_dir),
+        "models_dir": models_dir,
+        "models_dir_display": models_dir or "(not configured)",
+        "infra_root": str(compose_dir.parent),  # deprecated — use compose_dir
         "group": cfg["host"].get("group", "ai-stack"),
+        "gc_threshold": "0.9" if (mem and mem >= 128) else "0.8",
     }
     if template_vars:
         for key, value in template_vars.items():
@@ -678,6 +703,11 @@ def _run_native_steps(
         if unknown:
             ui.error(f"Template {label} has unknown step keys: {sorted(unknown)}")
             return False
+
+        requires = step.get("requires_var")
+        if requires and not ctx.get(requires):
+            ui.info(f"{label}: '{requires}' not configured — skipping.")
+            continue
 
         if _should_skip_step(step, ctx, label=label):
             continue

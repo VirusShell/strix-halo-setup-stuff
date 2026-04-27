@@ -12,6 +12,104 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   research doc. Its findings are now baked into the current service
   templates and this changelog; the file itself is no longer maintained.
 
+## [0.10.0] — 2026-04-26
+
+### Added
+- **`[paths]` config table.** Replaced `host.infra_root` with
+  `paths.compose_dir` (default `~/ai-stack/core`) and `paths.models_dir`
+  (optional, empty by default). Automatic one-time migration: existing
+  `host.infra_root` is converted to `paths.compose_dir =
+  "{old_root}/core"` on first load and saved transparently.
+- **`models_dir` /home/ validation.** When configuring `models_dir` via
+  Settings or the directory setup flow, paths under `/home/` are rejected
+  with a hard block — systemd services with `ProtectHome=yes` (e.g.
+  Lemonade) cannot see `/home/` and the service breaks.
+- **Lemonade auto-start and model directory config.** The Lemonade
+  template now auto-enables and starts the service on install (with a
+  `skip_if` guard for reinstalls). Two new `requires_var = "models_dir"`
+  steps configure `extra_models_dir` and restart the service if it was
+  already running — skipped when `models_dir` is not set.
+- **Docker render/video group handling.** `compose.ensure_docker()` now
+  adds the current user to `render` and `video` groups alongside `docker`
+  (needed for GPU passthrough in containers). Shows a combined logout
+  warning listing all groups added.
+- **FastFlowLM Lemonade restart guard.** The FastFlowLM template's
+  optional Lemonade restart step now has a `skip_if` guard that checks
+  whether `lemonade-server.service` exists, replacing the manual "(Skip
+  if Lemonade is not installed.)" prompt text.
+- **Traefik `required_ports` pre-check.** New `required_ports = [80,
+  443]` field on the Traefik template. `install_service()` checks port
+  availability before install (skipped during redeploy) and reports which
+  process holds each blocked port.
+- **`required_ports` template field.** `ServiceTemplate` dataclass gained
+  `required_ports: list[int]`. Any template can declare ports that must be
+  free before install proceeds.
+- **`requires_var` native step modifier.** A step with `requires_var =
+  "key"` is silently skipped when the named template variable is empty or
+  falsy. Checked before `skip_if` and `optional`.
+- **ComfyUI dynamic `gc_threshold`.** The ComfyUI template now uses
+  `{gc_threshold}` (0.9 for ≥128 GB RAM, 0.8 otherwise) instead of the
+  hardcoded 0.8.
+- **AnythingLLM outputs bind mount.** The `outputs` directory is now a
+  host bind mount (`~/ai-stack/anythingllm/outputs/`) instead of a named
+  volume, with `pre_create_dirs` ensuring the host directory exists.
+  Storage and hotdir remain named volumes.
+- **`pre_create_dirs` in docker_compose templates.** Compose templates can
+  now declare a list of host directories to create before `docker compose
+  up`. Used by AnythingLLM for the outputs bind mount.
+- **Lemonade config symlink offer.** `create_directories()` now offers to
+  symlink `/var/lib/lemonade/.cache/lemonade/config.json` into
+  `~/ai-stack/lemonade/` if Lemonade is installed.
+- **`{models_dir}`, `{models_dir_display}`, `{compose_dir}`,
+  `{gc_threshold}`, `{user}` template variables.** Available in native
+  steps, compose bodies, and post_install_notes alongside existing
+  placeholders.
+- **`_migrate_infra_root()` in config.py.** One-shot migration function
+  that pops `host.infra_root` and writes `paths.compose_dir`.
+- **`_resolve_compose_dir()` in compose.py.** Reads compose directory
+  from the new `[paths]` config table.
+- **`_change_paths()` in setup.py.** Settings submenu for editing
+  `compose_dir` and `models_dir` independently.
+- **`scripts/remove-anythingllm.sh`** — complete removal script for
+  AnythingLLM: stops compose stack with `-v`, removes leftover named
+  volumes, removes image, removes bind mount and compose directories.
+
+### Changed
+- **Config shape: `host.infra_root` → `paths.compose_dir` +
+  `paths.models_dir`.** The `[host]` table no longer contains path
+  settings; `host.mode` is also removed (headless feature deleted).
+- **Headless feature removed entirely.** `configure_headless()` in
+  host.py, "Mode" host menu item, and all `host.mode` config references
+  deleted. Research found the headless flow was irrelevant for the MS-S1
+  MAX.
+- **Host menu reduced to 3 items**: Kernel Parameters, Directory
+  Structure, User Groups.
+- **`create_directories()` returns `(bool, dict)`.** Now creates
+  `compose_dir` unconditionally, optionally offers `models_dir` with
+  /home/ validation, and calls `_offer_lemonade_symlink()`.
+- **`_template_ctx()` rebuilt** with `paths.compose_dir` and
+  `paths.models_dir` as primary sources. `{infra_root}` is still emitted
+  (as `compose_dir`'s parent) for backward compatibility but deprecated.
+- **`install_compose_service()` uses `compose_dir`** from the new
+  `[paths]` config and formats compose bodies with `{compose_dir}`,
+  `{home}`, and the deprecated `{infra_root}`.
+- **Settings "Change infra root" → "Change paths"** with a submenu for
+  compose_dir and models_dir.
+- `detect.brief_environment_line()` no longer appends mode.
+- `detect.sshd_running()` removed (dead code after headless removal).
+- Docker template substitution comment updated to list `{compose_dir}`,
+  `{models_dir}`.
+- Lemonade template `post_install_notes` updated: documents auto-start,
+  uses `{models_dir_display}`, references shared model directory.
+
+### Removed
+- `host.configure_headless()` — headless conversion flow.
+- `host.mode` config key — headless/desktop distinction.
+- `detect.sshd_running()` — only used by headless flow.
+- `setup._prompt_and_save_mode()` — mode selection prompt.
+- `setup._check_infra_root_content()` and `setup._change_infra_root()` —
+  replaced by `_change_paths()`.
+
 ## [0.9.0] — 2026-04-25
 
 ### Added

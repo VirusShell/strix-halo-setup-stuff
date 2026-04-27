@@ -1,8 +1,8 @@
 """Docker Compose installer helpers.
 
-Each compose-based service gets its own directory under ``<infra_root>/core/`` —
+Each compose-based service gets its own directory under ``compose_dir`` —
 no multi-service compose files. The template provides the YAML body; the
-tool writes it, substitutes ``{port}`` and ``{infra_root}``, then runs
+tool writes it, substitutes placeholders, then runs
 ``docker compose pull`` and ``docker compose up -d``.
 """
 
@@ -12,7 +12,7 @@ import os
 import tomllib
 from pathlib import Path
 
-from . import ui, utils
+from . import detect, ui, utils
 
 
 def _docker_cmd() -> list[str]:
@@ -61,10 +61,19 @@ def ensure_docker(tool_root: Path, cfg: dict, state: dict) -> tuple[bool, dict]:
         return False, state
 
     user = utils.current_user()
-    try:
-        utils.run_sudo(["usermod", "-aG", "docker", user], capture=False)
-    except utils.CommandError:
-        ui.warn(f"Could not add {user} to docker group — you may need sudo for docker commands.")
+    groups_added = []
+    for group in ["docker", "render", "video"]:
+        if not detect.user_in_group(group, user):
+            try:
+                utils.run_sudo(["usermod", "-aG", group, user], capture=False)
+                groups_added.append(group)
+            except utils.CommandError:
+                ui.warn(f"Could not add {user} to {group} group.")
+    if groups_added:
+        ui.warn(
+            f"Added {user} to: {', '.join(groups_added)}. "
+            "Log out and back in for group membership to take effect."
+        )
 
     state = config_mod.mark_installed(tool_root, state, "docker")
     ui.info("Docker Engine installed and tracked.")
@@ -90,20 +99,30 @@ def install_compose_service(
         return False, state
     filename: str = dc.get("filename", "docker-compose.yml")
 
-    infra_root = utils.expand_path(cfg["host"]["infra_root"])
-    target_dir = infra_root / "core" / svc.name
+    compose_dir = _resolve_compose_dir(cfg)
+    target_dir = compose_dir / svc.name
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         ui.error(f"Cannot create {target_dir}: {exc}")
         return False, state
 
+    home = str(Path.home())
     resolved = body.format(
         port=port if port is not None else "",
-        infra_root=str(infra_root),
-        home=str(Path.home()),
+        compose_dir=str(compose_dir),
+        infra_root=str(compose_dir.parent),  # deprecated
+        home=home,
     )
     compose_path = target_dir / filename
+
+    for pre_dir in dc.get("pre_create_dirs", []):
+        resolved_dir = Path(pre_dir.format(home=home))
+        try:
+            resolved_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            ui.error(f"Cannot create {resolved_dir}: {exc}")
+            return False, state
 
     if compose_path.exists() and compose_path.read_text(encoding="utf-8").strip() == resolved.strip():
         ui.info(f"Compose file already exists at {compose_path} — reusing.")
@@ -138,11 +157,18 @@ def install_compose_service(
     return True, state
 
 
+def _resolve_compose_dir(cfg: dict) -> Path:
+    """Return the expanded compose directory from config."""
+    return utils.expand_path(
+        cfg.get("paths", {}).get("compose_dir", "~/ai-stack/core")
+    )
+
+
 def _compose_path(svc, cfg) -> Path:
     """Resolve the compose file path for *svc*."""
-    infra_root = utils.expand_path(cfg["host"]["infra_root"])
+    compose_dir = _resolve_compose_dir(cfg)
     filename = svc.docker_compose.get("filename", "docker-compose.yml")
-    return infra_root / "core" / svc.name / filename
+    return compose_dir / svc.name / filename
 
 
 def update_compose_service(svc, tool_root: Path, cfg: dict) -> bool:

@@ -141,7 +141,7 @@ content = '''
 
 export HSA_ENABLE_SDMA=0
 export HIP_VISIBLE_DEVICES=0
-export PYTORCH_HIP_ALLOC_CONF="expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512"
+export PYTORCH_HIP_ALLOC_CONF="expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512"
 export MIOPEN_USER_DB_PATH="$HOME/.config/miopen/"
 '''
 
