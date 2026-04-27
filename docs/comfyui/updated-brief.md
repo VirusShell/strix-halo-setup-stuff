@@ -3,9 +3,9 @@
 **Purpose:** Standalone reference capturing all research and decisions from
 prior conversations. A new chat should be able to pick this up and continue
 without re-researching anything.
-**Date:** 2026-04-26
-**Status:** Pre-install. Nothing has been set up yet. Next step is finalizing
-the directory layout and beginning the actual install.
+**Date:** 2026-04-27
+**Status:** Pre-install. Directory layout finalized. Next step is updating
+the install template (`comfyui.toml`) and running the install.
 
 ---
 
@@ -40,8 +40,25 @@ the directory layout and beginning the actual install.
 ### Python version: 3.13
 
 AMD's gfx1151 pip index ships cp313 wheels. System Python 3.14 has no PyTorch
-wheels available. Use `uv` to create a Python 3.13 venv without touching system
-Python.
+wheels available. This matches what ComfyUI-portable ships (Python 3.13).
+Use `uv` to create a Python 3.13 venv without touching system Python.
+
+### Venv creation: `uv venv --seed`
+
+`uv venv` creates a minimal venv without pip by default. The `--seed` flag
+is **required** — it installs real pip into the venv. Without it,
+ComfyUI-Manager crashes on startup because it calls `pip list` and
+`pip freeze` in its security scan prestartup script, regardless of whether
+`use_uv` is enabled in Manager's config.
+Source: https://github.com/Comfy-Org/ComfyUI-Manager/issues/1828
+
+The venv created by `uv venv --seed` is structurally identical to one from
+`python -m venv` (standard PEP 405). The only differences are cosmetic
+metadata fields in `pyvenv.cfg` (`uv = <version>`, `implementation = CPython`)
+that nothing reads. ComfyUI core performs zero venv inspection — it uses
+whatever Python it's invoked with. Manager's only venv-relevant check is
+whether pip exists.
+Source: https://docs.astral.sh/uv/pip/environments/
 
 ### PyTorch source: AMD's gfx1151-specific index
 
@@ -53,6 +70,24 @@ As of 2026-04-25, the newest Linux wheel is:
 
 **This will change.** Always check the index for the latest before installing.
 Do NOT pin a specific version in docs — let pip resolve the latest from the index.
+
+### `--extra-index-url` is required
+
+AMD's gfx1151 index only hosts torch, torchvision, torchaudio, and ROCm SDK
+packages. Torch's transitive dependencies (`filelock`, `networkx`, `sympy`,
+torchvision's `pillow`, etc.) are NOT on the AMD index. Using `--index-url`
+alone replaces PyPI entirely, so pip can't resolve those deps and the install
+fails with "no matching distribution."
+
+**Always pair with PyPI fallback:**
+```bash
+pip install torch torchvision torchaudio \
+  --index-url https://repo.amd.com/rocm/whl/gfx1151/ \
+  --extra-index-url https://pypi.org/simple/
+```
+
+This applies to all install commands that use the AMD index (stable, nightly,
+and any custom node that needs AMD-specific wheels).
 
 ### Why this index, not others
 
@@ -150,56 +185,77 @@ print('(Expect ~25-37 TFLOPS with hipBLASLt, ~5 TFLOPS without)')
 
 ---
 
-## Directory Architecture — Proposed, Not Finalized
+## Directory Architecture — Finalized
 
-### Core principle
+### Design: Mirror ComfyUI-portable
 
-Separate disposable (nuke and rebuild) from persistent (survives a reinstall).
-ComfyUI's default practice of housing everything under one root means a
-reinstall destroys custom nodes, models, workflows, outputs, and settings.
-This is bad practice, especially given that "reinstall" is the community's
-primary fix for breakage.
+The layout follows the Windows ComfyUI-portable structure as closely as
+possible. This makes the install familiar to anyone who's used portable, and
+means ComfyUI + Manager operate in the same relative-path environment they
+were designed for. No symlinks, no `data/` indirection — models, output,
+input, custom_nodes all stay in their default locations inside `ComfyUI/`.
 
-**Disposable:** ComfyUI core (git clone), Python venv
-**Persistent:** Custom nodes, models, output, input, workflows/user settings
+The Windows portable build downloads an embedded Python distribution
+(`python-3.13.x-embed-amd64.zip`) into `python_embeded/`, then bootstraps
+pip via `get-pip.py`. Our Linux equivalent uses `uv venv --seed` to create
+a standard venv at the same relative path. A venv is a superset of the
+embedded distribution — it has everything the embedded one has plus
+activation scripts and `pyvenv.cfg`. ComfyUI and Manager don't care about
+the difference.
+Source: https://github.com/Comfy-Org/ComfyUI/blob/master/.github/workflows/stable-release.yml
 
-Confirmed by corundex/comfyui-rocm Docker image which mounts exactly these
-five as separate volumes: https://github.com/corundex/ComfyUI-ROCm
+**Default location:** `~/ai-stack/comfyui-halo` (user-configurable via the
+setup tool's `comfyui_root` setting). Keeps `~/` uncluttered.
 
-### Proposed layout (mirrors Windows portable structure)
+### Layout
 
 ```
-~/comfyui/                          # Root (≡ ComfyUI_windows_portable/)
-├── ComfyUI/                        # DISPOSABLE — git clone
-│   ├── custom_nodes -> ../data/custom_nodes/   # symlink
-│   ├── models -> ../data/models/               # symlink
-│   ├── output -> ../data/output/               # symlink
-│   ├── input -> ../data/input/                 # symlink
-│   ├── user -> ../data/user/                   # symlink
-│   ├── main.py
-│   └── ...
-├── python/                         # DISPOSABLE — uv venv (≡ python_embeded/)
-│   ├── bin/python
-│   └── lib/python3.13/site-packages/
-├── data/                           # PERSISTENT — all user data
-│   ├── custom_nodes/
-│   ├── models/
+~/ai-stack/comfyui-halo/              # Root (≡ ComfyUI_windows_portable/)
+├── ComfyUI/                          # git clone
+│   ├── custom_nodes/                 # in-tree (no symlink)
+│   │   └── ComfyUI-Manager/         # Manager lives here
+│   ├── models/                       # in-tree (no symlink)
 │   │   ├── checkpoints/
 │   │   ├── loras/
 │   │   ├── vae/
-│   │   └── ...
-│   ├── output/
-│   ├── input/
-│   └── user/                       # Workflows, settings, Manager config
-├── snapshots/                      # Tar-based rollback snapshots
-├── run_amd_gpu.sh                  # Launch (≡ run_nvidia_gpu.bat)
-├── run_cpu.sh                      # CPU fallback
-└── update/                         # Update scripts
-    ├── update_comfyui.sh
-    └── update_comfyui_and_python_dependencies.sh
+│   │   ├── controlnet/
+│   │   ├── clip/
+│   │   ├── clip_vision/
+│   │   ├── diffusion_models/
+│   │   ├── embeddings/
+│   │   ├── upscale_models/
+│   │   └── text_encoders/
+│   ├── output/                       # in-tree (no symlink)
+│   ├── input/                        # in-tree (no symlink)
+│   ├── user/                         # workflows, settings — created by ComfyUI
+│   └── main.py
+├── python_embeded/                   # uv venv --seed, Python 3.13 (≡ python_embeded/)
+│   ├── bin/python
+│   ├── lib/python3.13/site-packages/
+│   └── wheels/                       # cached .whl files for rollback
+├── update/                           # update scripts
+│   ├── update_comfyui.sh
+│   └── update_comfyui_and_python_dependencies.sh
+├── snapshots/                        # tar-based rollback snapshots
+└── run_amd_gpu.sh                    # launch script (≡ run_nvidia_gpu.bat)
 ```
 
-Launch script (`run_amd_gpu.sh`) — equivalent of the Windows .bat:
+### What's disposable vs. persistent
+
+Even without the `data/` separation, the principle still holds:
+
+**Disposable (nuke and rebuild):** `ComfyUI/` (re-clone), `python_embeded/`
+(re-create venv, reinstall deps). Recovery path: re-clone + `cm-cli
+restore-dependencies` rebuilds deps from the nodes still in `custom_nodes/`.
+
+**Persistent (back up before nuking):** `ComfyUI/custom_nodes/`,
+`ComfyUI/models/`, `ComfyUI/output/`, `ComfyUI/input/`, `ComfyUI/user/`,
+`python_embeded/wheels/`, `snapshots/`. The tar snapshot strategy archives
+`python_embeded/` and `ComfyUI/custom_nodes/` together.
+
+### Launch script
+
+`run_amd_gpu.sh` — equivalent of the Windows `run_nvidia_gpu.bat`:
 
 ```bash
 #!/bin/bash
@@ -208,17 +264,26 @@ HSA_ENABLE_SDMA=0 \
 HIP_VISIBLE_DEVICES=0 \
 PYTORCH_HIP_ALLOC_CONF="expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512" \
 MIOPEN_USER_DB_PATH="$HOME/.config/miopen/" \
-./python/bin/python -s ComfyUI/main.py \
+./python_embeded/bin/python -s ComfyUI/main.py \
   --disable-mmap --use-pytorch-cross-attention --fp32-vae \
   --highvram --disable-smart-memory --listen 0.0.0.0
 ```
 
-### Open questions on layout
+The `-s` flag prevents user site-packages from contaminating the environment,
+matching the Windows portable convention.
 
-- Whether models should live at CC's `{infra_root}/models/` for shared access
-  across tools, vs. `data/models/` local to ComfyUI. Affects symlink target.
-- `extra_model_paths.yaml` has been rejected — it's a relic that doesn't
-  adequately cover model subdirectories.
+### Why no symlinks
+
+The earlier proposal used symlinks from `ComfyUI/` into a `data/` directory
+to separate persistent from disposable state. This added complexity:
+`COMFYUI_PATH` resolution through symlinks was untested, cm-cli might resolve
+Manager's location through the symlink and land in the wrong directory, and
+no one has documented symlinked `custom_nodes/` working with Manager.
+
+Keeping everything in-tree matches how portable works. The tradeoff is that
+nuking `ComfyUI/` requires backing up persistent dirs first, but the tar
+snapshot strategy already handles this, and `cm-cli restore-dependencies`
+can rebuild from surviving custom_nodes if the venv is rebuilt.
 
 ---
 
@@ -226,9 +291,7 @@ MIOPEN_USER_DB_PATH="$HOME/.config/miopen/" \
 
 ### Manager path
 
-Manager must live at exactly `ComfyUI/custom_nodes/comfyui-manager`.
-With the symlinked layout, the actual directory is at
-`data/custom_nodes/comfyui-manager`.
+Manager must live at exactly `ComfyUI/custom_nodes/ComfyUI-Manager`.
 Source: https://github.com/Comfy-Org/ComfyUI-Manager/blob/main/README.md
 
 ### cm-cli venv requirement
@@ -237,11 +300,11 @@ Source: https://github.com/Comfy-Org/ComfyUI-Manager/blob/main/README.md
 If using a venv, you must run it with the venv activated."
 Source: https://github.com/Comfy-Org/ComfyUI-Manager/blob/main/docs/en/cm-cli.md
 
-All cm-cli commands must use the venv Python:
+All cm-cli commands must use the venv Python (substitute your actual root):
 
 ```bash
-~/comfyui/python/bin/python -s \
-  ~/comfyui/ComfyUI/custom_nodes/comfyui-manager/cm-cli.py <command>
+~/ai-stack/comfyui-halo/python_embeded/bin/python -s \
+  ~/ai-stack/comfyui-halo/ComfyUI/custom_nodes/ComfyUI-Manager/cm-cli.py <command>
 ```
 
 Never bare `python`, never system Python 3.14.
@@ -249,12 +312,31 @@ Never bare `python`, never system Python 3.14.
 ### COMFYUI_PATH
 
 If unset, cm-cli resolves it relative to Manager's location:
-`custom_nodes/comfyui-manager/../../`. With symlinks this could resolve to
-`data/` instead of `ComfyUI/`. Set it explicitly:
+`custom_nodes/ComfyUI-Manager/../../`. With the in-tree layout (no symlinks),
+this resolves correctly to `ComfyUI/`. Setting it explicitly is still good
+practice for scripts:
 
 ```bash
-export COMFYUI_PATH=~/comfyui/ComfyUI
+export COMFYUI_PATH=~/ai-stack/comfyui-halo/ComfyUI
 ```
+
+### Manager and uv-created venvs
+
+Manager's `manager_util.py` has a `get_pip_cmd()` function that checks for
+pip availability in this order: `python -m pip` → `python -m uv` →
+`shutil.which('uv')`. Even with `use_uv = True` in config.ini, Manager
+**still calls `pip list` and `pip freeze`** directly (in `get_installed_packages()`
+and the security scan prestartup script). This is why `--seed` is required
+when creating the venv with uv — without pip, Manager crashes at startup.
+Source: https://github.com/Comfy-Org/ComfyUI-Manager/issues/1828
+
+Manager also checks for `'python_embeded' in sys.executable` to detect
+Windows portable installs and add the `-s` flag. This returns `False` for
+our Linux venv path even though the directory is named `python_embeded/`,
+because `sys.executable` resolves to the real Python binary path inside the
+venv (e.g., `python_embeded/bin/python`), not the embedded distribution check
+Manager is looking for. This is fine — we pass `-s` in the launch script
+ourselves.
 
 ### restore-dependencies supports the "kept nodes, nuked venv" scenario
 
@@ -263,16 +345,8 @@ ComfyUI/custom_nodes path but their dependencies are not installed.
 It can also be utilized if ComfyUI is reinstalled and only the custom_nodes
 path has been backed up and restored."
 
-This is exactly the recovery scenario for the disposable/persistent layout.
-
-### restore-snapshot --restore-to flag
-
-`--restore-to`: "The path where the restored custom nodes will be installed.
-When this option is applied, only the custom nodes installed in the target
-path are recognized as installed."
-
-Useful if the symlink approach causes issues — can point directly at
-`data/custom_nodes/`.
+This is the recovery path when `python_embeded/` is rebuilt: custom_nodes
+are still in-tree, and `restore-dependencies` reinstalls their pip deps.
 
 ### pip_auto_fix.list — dependency drift protection
 
@@ -343,27 +417,28 @@ but these are just minimum version declarations, not CUDA-specific.
 
 2. **On Linux after ComfyUI + venv + Manager are set up:**
    ```bash
-   export COMFYUI_PATH=~/comfyui/ComfyUI
+   HALO=~/ai-stack/comfyui-halo  # or wherever you installed
+   export COMFYUI_PATH=$HALO/ComfyUI
 
    # Restore from snapshot
-   ~/comfyui/python/bin/python -s \
-     ComfyUI/custom_nodes/comfyui-manager/cm-cli.py \
+   $HALO/python_embeded/bin/python -s \
+     $HALO/ComfyUI/custom_nodes/ComfyUI-Manager/cm-cli.py \
      restore-snapshot /path/to/snapshot.json --pip-non-url
 
    # Catch-all for missing deps
-   ~/comfyui/python/bin/python -s \
-     ComfyUI/custom_nodes/comfyui-manager/cm-cli.py \
+   $HALO/python_embeded/bin/python -s \
+     $HALO/ComfyUI/custom_nodes/ComfyUI-Manager/cm-cli.py \
      restore-dependencies
 
    # Copy personal nodes
-   cp -r /media/usb/comfyui-cx_sliders data/custom_nodes/
-   cp -r /media/usb/comfyui-llm-bikeshed data/custom_nodes/
+   cp -r /media/usb/comfyui-cx_sliders $HALO/ComfyUI/custom_nodes/
+   cp -r /media/usb/comfyui-llm-bikeshed $HALO/ComfyUI/custom_nodes/
 
    # Apply patches to modified nodes
-   cd data/custom_nodes/SomeNode && git apply /path/to/SomeNode.patch
+   cd $HALO/ComfyUI/custom_nodes/SomeNode && git apply /path/to/SomeNode.patch
 
    # Copy workflows and user settings
-   cp -r /media/usb/user/* data/user/
+   cp -r /media/usb/user/* $HALO/ComfyUI/user/
    ```
 
 3. **AMD-specific fixes:**
@@ -396,32 +471,17 @@ Source: https://github.com/comfyanonymous/ComfyUI/discussions/1959
 
 ### Approach: tar snapshots
 
-Archive the venv and custom_nodes as binary blobs after a confirmed working
-state. Large (5-15GB) but guarantees exact restoration.
+Archive `python_embeded/` and `ComfyUI/custom_nodes/` as binary blobs after
+a confirmed working state. Large (5-15GB) but guarantees exact restoration.
 
-After a reinstall: re-clone ComfyUI, extract tar over venv and custom_nodes,
-symlinks reconnect, done.
+After a reinstall: re-clone ComfyUI, extract tar over `python_embeded/` and
+`ComfyUI/custom_nodes/`, done.
 
 ### Future improvement
 
-Loopback btrfs filesystem mounted at `~/comfyui/` would provide instant
+Loopback btrfs filesystem mounted at the install root would provide instant
 copy-on-write snapshots on ext4 without repartitioning. Small performance
 penalty from loop device, negligible vs. GPU bottleneck. Not implemented yet.
-
----
-
-## Symlinked custom_nodes — Educated Guess
-
-No one has explicitly documented "I symlinked custom_nodes and Manager works
-fine." However:
-
-- Symlinks are transparent at the Linux filesystem level
-- Docker volume mounts (functionally equivalent) work fine in corundex setup
-- cm-cli's `--restore-to` flag exists for non-standard paths
-- `COMFYUI_PATH` can be set explicitly to avoid resolution issues
-
-**Recommendation:** Test with a single node before migrating 80+. Install one
-via Manager UI, verify it appears in the right place, verify Manager tracks it.
 
 ---
 
@@ -516,9 +576,12 @@ All verified as of 2026-04-25.
 
 - **AMD gfx1151 PyTorch index:** https://repo.amd.com/rocm/whl/gfx1151/
 - **ComfyUI official repo:** https://github.com/comfy-org/ComfyUI
+- **ComfyUI portable build workflow:** https://github.com/Comfy-Org/ComfyUI/blob/master/.github/workflows/stable-release.yml — how `python_embeded/` is created
 - **ComfyUI-Manager:** https://github.com/Comfy-Org/ComfyUI-Manager
+- **ComfyUI-Manager issue 1828:** https://github.com/Comfy-Org/ComfyUI-Manager/issues/1828 — uv venv without pip crashes Manager startup
 - **cm-cli docs:** https://github.com/Comfy-Org/ComfyUI-Manager/blob/main/docs/en/cm-cli.md
 - **ComfyUI cli_args.py:** https://github.com/comfyanonymous/ComfyUI/blob/master/comfy/cli_args.py
+- **uv environments docs:** https://docs.astral.sh/uv/pip/environments/ — venv compatibility details
 - **llm-tracker.info Strix Halo:** https://llm-tracker.info/_TOORG/Strix-Halo
 - **AMD ROCm Strix Halo optimization:** https://rocm.docs.amd.com/en/latest/how-to/system-optimization/strixhalo.html
 - **AMD ROCm blog — ComfyUI on Radeon 9000 (March 2026):** https://rocm.blogs.amd.com/artificial-intelligence/comfyui-radeon-9000/README.html
@@ -565,14 +628,25 @@ All verified as of 2026-04-25.
 
 These need to be finalized before or during the install:
 
-1. **Final directory layout** — the proposed `data/` structure is logical but
-   not finalized. Where models actually live (local vs. CC's {infra_root}/models/)
-   is undecided.
-2. **Symlinked custom_nodes** — educated guess that it works. Needs testing
-   with a single node before committing.
-3. **COMFYUI_PATH resolution through symlinks** — needs verification.
-4. **pip_auto_fix.list for package name swaps** — educated guess that it only
-   handles version pinning, not name swaps. Testing needed.
-5. **Update scripts** — the `update/` directory contents haven't been written yet.
-6. **Snapshot script** — exists in the old guide but needs updating for the
-   new layout (tar `python/` and `data/custom_nodes/`).
+1. **pip_auto_fix.list for package name swaps** — educated guess that it only
+   handles version pinning, not name swaps (e.g., onnxruntime-gpu →
+   onnxruntime-rocm). Testing needed.
+2. **Update scripts** — the `update/` directory contents haven't been written yet.
+3. **Snapshot script** �� exists in the old guide but needs updating for the
+   new layout (tar `python_embeded/` and `ComfyUI/custom_nodes/`).
+4. **Shared model storage** — models currently live inside `ComfyUI/models/`.
+   If other tools need access to the same models, a shared location with
+   symlinks could be added later. Not needed for initial install.
+
+### Settled since last revision (2026-04-26)
+
+- **Directory layout:** Finalized. Portable-mirror structure at
+  `~/ai-stack/comfyui-halo/`. No `data/` directory, no symlinks.
+- **Symlinked custom_nodes:** Dropped. In-tree layout avoids untested
+  symlink resolution issues with Manager and cm-cli.
+- **COMFYUI_PATH:** No longer an issue — without symlinks, the default
+  relative resolution (`../../` from Manager) lands in `ComfyUI/` correctly.
+- **uv venv compatibility:** Confirmed safe with `--seed`. Manager requires
+  pip; `--seed` provides it. Venv structure is standard PEP 405.
+- **`--extra-index-url`:** Required for all AMD index pip commands.
+  AMD's index doesn't host transitive deps.

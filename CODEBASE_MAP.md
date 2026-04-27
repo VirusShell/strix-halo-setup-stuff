@@ -17,10 +17,8 @@ MS-S1_MAX/                              # Workspace root
 ├── CODEBASE_MAP.md                     # THIS FILE
 ├── docs/                               # Documentation (live only)
 │   ├── comfyui/                        # AMD Strix Halo (gfx1151) AI stack
-│   │   ├── setup-guide.md              # Full native install guide (ROCm + ComfyUI)
-│   │   ├── updated-brief.md            # Condensed standalone reference
-│   │   ├── addendum.md                 # Directory architecture, pre-install findings
-│   │   ├── guide-review-2026-04-25.md  # Open issues in the guide
+│   │   ├── updated-brief.md            # Authoritative setup reference (all decisions)
+│   │   ├── guide-review-2026-04-25.md  # Open issues in the old setup guide
 │   │   ├── flags-research.md           # ComfyUI launch flags for gfx1151
 │   │   └── comfyui-reqs.txt            # ComfyUI requirements checklist
 │   ├── fastflowlm.md                  # NPU runtime reference
@@ -29,7 +27,9 @@ MS-S1_MAX/                              # Workspace root
 │       ├── setup-tool/                 # Setup tool design history
 │       │   ├── spec.md, service-management-ux-plan.md, service-research.md
 │       │   ├── audit-2026-04-24.md, manual-step-audit-2026-04-26.md
-│       └── comfyui/                    # Abandoned approaches and session notes
+│       └── comfyui/                    # Superseded guides and session notes
+│           ├── setup-guide.md          # Superseded by updated-brief.md
+│           ├── addendum.md             # Superseded by updated-brief.md
 │           ├── kyuz0-toolbox-analysis.md
 │           └── install-session-notes.md
 ├── scripts/                            # Standalone utility scripts
@@ -267,7 +267,7 @@ Same schema as `[[native.steps]]`. If present, replaces the default
 **Native uninstall steps** (optional, sibling to `[[native.steps]]`):
 ```toml
 [[native.uninstall_steps]]
-cmd = ["rm", "-rf", "{comfyui_root}/venvs/comfyui"]
+cmd = ["rm", "-rf", "{comfyui_root}/python_embeded"]
 ```
 Same schema as `[[native.steps]]`. If present, replaces the default
 `apt-get remove` path.
@@ -343,7 +343,7 @@ detect_status() combines both:
 | Tailscale | native | Networking | systemd: tailscaled.service |
 | Lemonade Server | native | AI/ML | systemd: lemonade-server.service |
 | FastFlowLM | native | AI/ML | cmd: flm |
-| ComfyUI | native | AI/Creative | cmd: start-comfyui |
+| ComfyUI | native | AI/Creative | state tracking only |
 | Portainer | docker-compose | Infrastructure | container: portainer |
 | Traefik | docker-compose | Networking | container: traefik |
 | n8n | docker-compose | Automation | container: n8n |

@@ -12,6 +12,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   research doc. Its findings are now baked into the current service
   templates and this changelog; the file itself is no longer maintained.
 
+## [0.10.1] — 2026-04-27
+
+### Fixed
+- **ComfyUI template: `uv venv` missing pip.** Added `--seed` flag to
+  `uv venv` so pip is installed in the venv. ComfyUI-Manager requires pip
+  at startup regardless of `use_uv` config — without it, Manager crashes
+  with "No module named pip".
+- **ComfyUI template: PyTorch install fails on transitive deps.** Added
+  `--extra-index-url https://pypi.org/simple/` to the torch install step.
+  AMD's gfx1151 index only hosts torch/torchvision/torchaudio — transitive
+  deps like `filelock`, `pillow`, `sympy` must come from PyPI.
+
+### Changed
+- **ComfyUI template: portable-mirror directory layout.** Rewrote the
+  template to mirror the Windows ComfyUI-portable structure:
+  - Root default changed from `~/comfyui` to `~/ai-stack/comfyui-halo`.
+  - Venv moved from `venvs/comfyui/` to `python_embeded/` (matching
+    portable's embedded Python directory).
+  - Wheel cache at `python_embeded/wheels/`.
+  - Models, output, input stay in-tree under `ComfyUI/` (no symlinks).
+  - Separate `env-vars.sh` removed — env vars are inline in
+    `run_amd_gpu.sh`.
+  - Launch script moved from `~/.local/bin/start-comfyui` to
+    `run_amd_gpu.sh` at the install root.
+  - Added `update/update_comfyui.sh` for standalone updates.
+- **ComfyUI template: removed `detect_cmd`.** The old `start-comfyui` was
+  on PATH; the new `run_amd_gpu.sh` is not. Detection now relies on
+  state tracking only.
+
 ## [0.10.0] — 2026-04-26
 
 ### Added

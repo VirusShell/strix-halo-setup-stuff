@@ -479,7 +479,7 @@ For a docker-compose template in ms-s1-max-setup:
    - **Option B**: Bundle Ollama in the compose (matches official compose)
    - **Recommendation**: Option A (standalone) — avoids duplicate Ollama instances if user already has one via Lemonade. Use `OLLAMA_BASE_URL=http://host.docker.internal:11434`.
 
-3. **Memory optimization**: For a Minisforum MS-S1 MAX (64GB unified RAM shared with GPU), offloading embeddings to Ollama makes sense: `RAG_EMBEDDING_ENGINE=ollama`.
+3. **Memory optimization**: For a Minisforum MS-S1 MAX (128GB unified RAM shared with GPU), offloading embeddings to Ollama makes sense: `RAG_EMBEDDING_ENGINE=ollama`.
 
 4. **Secret key**: Should generate and persist `WEBUI_SECRET_KEY` to avoid login loss on updates.
 
@@ -514,7 +514,7 @@ Open WebUI itself does NOT need GPU passthrough — it's a web UI. GPU access is
 
 3. **Version pinning**: Should the template use `:main` (rolling) or a specific version tag like `:v0.9.2`? Rolling is simpler but riskier given the project's rapid release cadence and history of breaking changes (v0.9.0 SQLite issue).
 
-4. **Memory budget**: On the MS-S1 MAX with 64GB shared RAM, Open WebUI's 500MB-1.4GB idle footprint is manageable but worth noting alongside Ollama/Lemonade/ComfyUI memory usage. Should the template set `RAG_EMBEDDING_ENGINE=ollama` by default to minimize RAM?
+4. **Memory budget**: On the MS-S1 MAX with 128GB shared RAM, Open WebUI's 500MB-1.4GB idle footprint is manageable but worth noting alongside Ollama/Lemonade/ComfyUI memory usage. Should the template set `RAG_EMBEDDING_ENGINE=ollama` by default to minimize RAM?
 
 
 ## Sources Index

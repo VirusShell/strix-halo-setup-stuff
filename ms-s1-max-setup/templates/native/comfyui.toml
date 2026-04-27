@@ -4,11 +4,10 @@ category = "AI / Creative"
 description = "Node-based image generation UI with ROCm GPU acceleration"
 install_method = "native"
 default_port = 8188
-detect_cmd = "start-comfyui"
 
 post_install_notes = """
 Launch ComfyUI:
-  start-comfyui
+  {comfyui_root}/run_amd_gpu.sh
 
 Web UI:
   http://localhost:{port}
@@ -22,36 +21,36 @@ ComfyUI-Manager:
   Access via the Manager button in the ComfyUI web UI.
 
 Model storage:
-  Models live at {comfyui_root}/models/ (symlinked into the clone).
+  Models live at {comfyui_root}/ComfyUI/models/.
   Subdirectories: checkpoints/, loras/, vae/, controlnet/, clip/,
   clip_vision/, diffusion_models/, embeddings/, upscale_models/,
   text_encoders/.
 
-Flags worth testing (edit ~/.local/bin/start-comfyui):
+Flags worth testing (edit {comfyui_root}/run_amd_gpu.sh):
   --mmap-torch-files     May improve safetensors loading speed
   --fast                 Experimental performance mode
   --disable-cuda-malloc  May help with memory management
 
-Environment variables (edit {comfyui_root}/scripts/env-vars.sh):
-  The garbage_collection_threshold (currently 0.8) can be raised to 0.9
-  on 128 GB systems to delay cleanup and keep speed up.
+Environment variables (edit {comfyui_root}/run_amd_gpu.sh):
+  The garbage_collection_threshold (currently {gc_threshold}) can be
+  adjusted. 0.8 is conservative; 0.9 trades delayed cleanup for speed.
 
-Directory layout:
+Directory layout (mirrors ComfyUI-portable):
   {comfyui_root}/
-  ├── ComfyUI/           Git clone (code + custom_nodes)
-  ├── venvs/comfyui/     Python 3.13 venv with PyTorch ROCm
-  ├── scripts/           env-vars.sh
-  ├── models/            Model storage (symlinked into ComfyUI/)
-  ├── output/            Generated images (symlinked into ComfyUI/)
-  ├── input/             Input files (symlinked into ComfyUI/)
-  ├── snapshots/         For tar-based rollback snapshots
-  └── logs/              ComfyUI session logs
+  ├── ComfyUI/              Git clone (code, custom_nodes, models, output)
+  ├── python_embeded/       Python 3.13 venv with PyTorch ROCm
+  │   └── wheels/           Cached .whl files for rollback
+  ├── update/               Update scripts
+  ├── snapshots/            For tar-based rollback snapshots
+  └── run_amd_gpu.sh        Launch script
 """
 
 [vars]
-comfyui_root = "{home}/comfyui"
-venv_pip = "{comfyui_root}/venvs/comfyui/bin/pip"
+comfyui_root = "{home}/ai-stack/comfyui-halo"
+venv_pip = "{comfyui_root}/python_embeded/bin/pip"
+venv_python = "{comfyui_root}/python_embeded/bin/python"
 amd_whl_index = "https://repo.amd.com/rocm/whl/gfx1151/"
+pypi_index = "https://pypi.org/simple/"
 comfyui_repo = "https://github.com/comfyanonymous/ComfyUI.git"
 manager_repo = "https://github.com/Comfy-Org/ComfyUI-Manager.git"
 
@@ -75,35 +74,23 @@ cmd = ["rm", "-f", "/tmp/uv-install.sh"]
 [[native.steps]]
 cmd = [
   "mkdir", "-p",
-  "{comfyui_root}/venvs",
-  "{comfyui_root}/output",
-  "{comfyui_root}/input",
+  "{comfyui_root}/python_embeded/wheels",
+  "{comfyui_root}/update",
   "{comfyui_root}/snapshots",
-  "{comfyui_root}/scripts",
-  "{comfyui_root}/logs",
-  "{comfyui_root}/models/checkpoints",
-  "{comfyui_root}/models/loras",
-  "{comfyui_root}/models/vae",
-  "{comfyui_root}/models/controlnet",
-  "{comfyui_root}/models/clip",
-  "{comfyui_root}/models/clip_vision",
-  "{comfyui_root}/models/diffusion_models",
-  "{comfyui_root}/models/embeddings",
-  "{comfyui_root}/models/upscale_models",
-  "{comfyui_root}/models/text_encoders",
 ]
 
-# 5. Create Python 3.13 venv via uv
+# 5. Create Python 3.13 venv via uv (--seed installs pip, required by Manager)
 [[native.steps]]
-skip_if = ["test", "-d", "{comfyui_root}/venvs/comfyui"]
-cmd = ["{home}/.local/bin/uv", "venv", "--python", "3.13", "{comfyui_root}/venvs/comfyui"]
+skip_if = ["test", "-d", "{comfyui_root}/python_embeded/bin"]
+cmd = ["{home}/.local/bin/uv", "venv", "--seed", "--python", "3.13", "{comfyui_root}/python_embeded"]
 
-# 6. Install PyTorch (gfx1151 ROCm wheels from AMD)
+# 6. Install PyTorch (gfx1151 ROCm wheels from AMD, PyPI for transitive deps)
 [[native.steps]]
 cmd = [
   "{venv_pip}", "install",
   "torch", "torchvision", "torchaudio",
   "--index-url", "{amd_whl_index}",
+  "--extra-index-url", "{pypi_index}",
 ]
 
 # 7. Clone ComfyUI
@@ -115,72 +102,59 @@ cmd = ["git", "clone", "{comfyui_repo}", "{comfyui_root}/ComfyUI"]
 [[native.steps]]
 cmd = ["{venv_pip}", "install", "-r", "{comfyui_root}/ComfyUI/requirements.txt"]
 
-# 9. Clear default dirs from clone before symlinking (may not all exist yet)
-[[native.steps]]
-cmd = ["rm", "-rf", "{comfyui_root}/ComfyUI/models", "{comfyui_root}/ComfyUI/output", "{comfyui_root}/ComfyUI/input"]
-
-# 10. Symlink models → persistent dir outside the clone
-[[native.steps]]
-cmd = ["ln", "-s", "{comfyui_root}/models", "{comfyui_root}/ComfyUI/models"]
-
-# 11. Symlink output → persistent dir outside the clone
-[[native.steps]]
-cmd = ["ln", "-s", "{comfyui_root}/output", "{comfyui_root}/ComfyUI/output"]
-
-# 12. Symlink input → persistent dir outside the clone
-[[native.steps]]
-cmd = ["ln", "-s", "{comfyui_root}/input", "{comfyui_root}/ComfyUI/input"]
-
-# 13. Write env-vars.sh
-[[native.steps]]
-write_file = "{comfyui_root}/scripts/env-vars.sh"
-content = '''
-#!/usr/bin/env bash
-# ComfyUI environment variables for AMD gfx1151 (Radeon 8060S)
-# Source this before launching ComfyUI.
-
-export HSA_ENABLE_SDMA=0
-export HIP_VISIBLE_DEVICES=0
-export PYTORCH_HIP_ALLOC_CONF="expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512"
-export MIOPEN_USER_DB_PATH="$HOME/.config/miopen/"
-'''
-
-# 14. Ensure ~/.local/bin exists
-[[native.steps]]
-cmd = ["mkdir", "-p", "{home}/.local/bin"]
-
-# 15. Write start-comfyui to ~/.local/bin (on PATH)
-[[native.steps]]
-write_file = "{home}/.local/bin/start-comfyui"
-content = '''
-#!/usr/bin/env bash
-set -euo pipefail
-source "{comfyui_root}/scripts/env-vars.sh"
-source "{comfyui_root}/venvs/comfyui/bin/activate"
-cd "{comfyui_root}/ComfyUI"
-exec python main.py \
-    --disable-mmap \
-    --use-pytorch-cross-attention \
-    --fp32-vae \
-    --highvram \
-    --disable-smart-memory \
-    --listen 0.0.0.0 \
-    --port {port} \
-    "$@"
-'''
-
-# 16. Make start script executable
-[[native.steps]]
-cmd = ["chmod", "+x", "{home}/.local/bin/start-comfyui"]
-
-# 16. Install ComfyUI-Manager
+# 9. Install ComfyUI-Manager
 [[native.steps]]
 skip_if = ["test", "-d", "{comfyui_root}/ComfyUI/custom_nodes/ComfyUI-Manager/.git"]
 cmd = ["git", "clone", "{manager_repo}", "{comfyui_root}/ComfyUI/custom_nodes/ComfyUI-Manager"]
 
-# 17. Install ComfyUI-Manager dependencies
+# 10. Install ComfyUI-Manager dependencies
 [[native.steps]]
 cmd = ["{venv_pip}", "install", "-r", "{comfyui_root}/ComfyUI/custom_nodes/ComfyUI-Manager/requirements.txt"]
+
+# 11. Write launch script
+[[native.steps]]
+write_file = "{comfyui_root}/run_amd_gpu.sh"
+content = '''
+#!/bin/bash
+cd "$(dirname "$0")"
+HSA_ENABLE_SDMA=0 \
+HIP_VISIBLE_DEVICES=0 \
+PYTORCH_HIP_ALLOC_CONF="expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512" \
+MIOPEN_USER_DB_PATH="$HOME/.config/miopen/" \
+./python_embeded/bin/python -s ComfyUI/main.py \
+  --disable-mmap \
+  --use-pytorch-cross-attention \
+  --fp32-vae \
+  --highvram \
+  --disable-smart-memory \
+  --listen 0.0.0.0 \
+  --port {port} \
+  "$@"
+'''
+
+# 12. Make launch script executable
+[[native.steps]]
+cmd = ["chmod", "+x", "{comfyui_root}/run_amd_gpu.sh"]
+
+# 13. Write update script
+[[native.steps]]
+write_file = "{comfyui_root}/update/update_comfyui.sh"
+content = '''
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+echo "Updating ComfyUI..."
+git -C ComfyUI pull
+echo "Updating dependencies..."
+./python_embeded/bin/pip install -r ComfyUI/requirements.txt
+echo "Updating ComfyUI-Manager..."
+git -C ComfyUI/custom_nodes/ComfyUI-Manager pull
+echo "Done."
+'''
+
+# 14. Make update script executable
+[[native.steps]]
+cmd = ["chmod", "+x", "{comfyui_root}/update/update_comfyui.sh"]
 
 # -- Update steps --------------------------------------------------------------
 
@@ -196,17 +170,21 @@ cmd = ["git", "-C", "{comfyui_root}/ComfyUI/custom_nodes/ComfyUI-Manager", "pull
 # -- Uninstall steps -----------------------------------------------------------
 
 [[native.uninstall_steps]]
-cmd = ["rm", "-f", "{home}/.local/bin/start-comfyui"]
-
-[[native.uninstall_steps]]
-cmd = ["rm", "-rf", "{comfyui_root}/venvs/comfyui"]
+cmd = ["rm", "-rf", "{comfyui_root}/python_embeded"]
 
 [[native.uninstall_steps]]
 cmd = ["rm", "-rf", "{comfyui_root}/ComfyUI"]
 
 [[native.uninstall_steps]]
-cmd = ["rm", "-rf", "{comfyui_root}/scripts"]
+cmd = ["rm", "-f", "{comfyui_root}/run_amd_gpu.sh"]
 
 [[native.uninstall_steps]]
-optional = "Also remove data directories (models, output, input, snapshots, logs)?"
+cmd = ["rm", "-rf", "{comfyui_root}/update"]
+
+[[native.uninstall_steps]]
+optional = "Also remove snapshots?"
+cmd = ["rm", "-rf", "{comfyui_root}/snapshots"]
+
+[[native.uninstall_steps]]
+optional = "Remove the entire install directory ({comfyui_root})?"
 cmd = ["rm", "-rf", "{comfyui_root}"]
