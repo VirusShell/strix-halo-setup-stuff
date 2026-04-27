@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
 
+## [0.10.4] — 2026-04-27
+
+### Fixed
+- **ComfyUI template: pip installs CUDA torch instead of AMD ROCm torch.**
+  `--extra-index-url https://pypi.org/simple/` caused pip to see PyPI's
+  torch 2.11.0 (CUDA-only) as a higher version than AMD's
+  torch 2.10.0+rocm7.12.0 and install the wrong wheel. Split the single
+  pip install step into a two-step pattern: first `--no-deps --index-url`
+  from AMD's index only (pins the ROCm wheels), then a normal install with
+  both indexes to fill in transitive deps without replacing torch.
+
+### Changed
+- **Updated brief: two-step PyTorch install documentation.** The
+  `--extra-index-url` section in `docs/comfyui/updated-brief.md` now
+  documents the two-step pattern and explains why a single
+  `--extra-index-url` doesn't work (pip version ordering ignores local
+  version suffixes like `+rocm7.12.0`).
+
 ## [0.10.3] — 2026-04-27
 
 ### Fixed

@@ -71,23 +71,44 @@ As of 2026-04-25, the newest Linux wheel is:
 **This will change.** Always check the index for the latest before installing.
 Do NOT pin a specific version in docs — let pip resolve the latest from the index.
 
-### `--extra-index-url` is required
+### Two-step PyTorch install (AMD index + PyPI)
 
 AMD's gfx1151 index only hosts torch, torchvision, torchaudio, and ROCm SDK
 packages. Torch's transitive dependencies (`filelock`, `networkx`, `sympy`,
-torchvision's `pillow`, etc.) are NOT on the AMD index. Using `--index-url`
-alone replaces PyPI entirely, so pip can't resolve those deps and the install
-fails with "no matching distribution."
+torchvision's `pillow`, etc.) are NOT on the AMD index.
 
-**Always pair with PyPI fallback:**
+**The naive approach fails:** Using `--index-url` alone replaces PyPI entirely,
+so pip can't resolve transitive deps and the install fails with "no matching
+distribution."
+
+**The obvious fix also fails:** Adding `--extra-index-url https://pypi.org/simple/`
+makes pip see *both* indexes. pip then picks the *highest version number* across
+all indexes. As of 2026-04-27, PyPI has torch 2.11.0 (CUDA-only) while AMD's
+index has torch 2.10.0+rocm7.12.0. pip sees 2.11.0 > 2.10.0 and installs the
+CUDA wheel — pulling in nvidia-cudnn, cuda-toolkit, etc. The `+rocm7.12.0`
+local version suffix is *not* considered in pip's version ordering.
+
+**Working pattern — two-step install:**
+
 ```bash
+# Step 1: Install AMD wheels only, skip dependency resolution
+pip install --no-deps torch torchvision torchaudio \
+  --index-url https://repo.amd.com/rocm/whl/gfx1151/
+
+# Step 2: Fill in transitive deps — torch is already installed,
+# so pip won't replace it (it just installs missing deps)
 pip install torch torchvision torchaudio \
   --index-url https://repo.amd.com/rocm/whl/gfx1151/ \
   --extra-index-url https://pypi.org/simple/
 ```
 
-This applies to all install commands that use the AMD index (stable, nightly,
-and any custom node that needs AMD-specific wheels).
+Step 1 pins the AMD wheels without resolving their dependencies. Step 2 runs
+normal resolution — since torch is already installed at 2.10.0+rocm7.12.0, pip
+satisfies the `torch` requirement locally and only fetches missing transitive
+deps from PyPI.
+
+This pattern applies to all install commands that use the AMD index (stable,
+nightly, and any custom node that needs AMD-specific wheels).
 
 ### Why this index, not others
 
@@ -637,7 +658,8 @@ These need to be finalized before or during the install:
 1. **pip_auto_fix.list for package name swaps** — educated guess that it only
    handles version pinning, not name swaps (e.g., onnxruntime-gpu →
    onnxruntime-rocm). Testing needed.
-2. **Update scripts** — the `update/` directory contents haven't been written yet.
+2. **Update scripts** — `update_comfyui.sh` is written by the template. More
+   scripts (e.g., `update_comfyui_and_python_dependencies.sh`) may be added.
 3. **Snapshot script** �� exists in the old guide but needs updating for the
    new layout (tar `python_embeded/` and `ComfyUI/custom_nodes/`).
 4. **Shared model storage** — models currently live inside `ComfyUI/models/`.
@@ -654,5 +676,7 @@ These need to be finalized before or during the install:
   relative resolution (`../../` from Manager) lands in `ComfyUI/` correctly.
 - **uv venv compatibility:** Confirmed safe with `--seed`. Manager requires
   pip; `--seed` provides it. Venv structure is standard PEP 405.
-- **`--extra-index-url`:** Required for all AMD index pip commands.
-  AMD's index doesn't host transitive deps.
+- **PyTorch install strategy:** Two-step pattern required. `--no-deps` from
+  AMD index first (pins ROCm wheels), then normal install with both indexes
+  for transitive deps. Single `--extra-index-url` causes pip to pick CUDA
+  torch from PyPI due to higher version number.

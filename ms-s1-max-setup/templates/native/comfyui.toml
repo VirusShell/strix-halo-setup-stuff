@@ -87,7 +87,17 @@ cmd = ["{home}/.local/bin/uv", "venv", "--seed", "--python", "3.13", "{comfyui_r
 [[native.steps]]
 cmd = ["mkdir", "-p", "{comfyui_root}/python_embeded/wheels"]
 
-# 7. Install PyTorch (gfx1151 ROCm wheels from AMD, PyPI for transitive deps)
+# 7. Install PyTorch wheels from AMD index (--no-deps to prevent pip picking
+#    the generic PyPI torch which is a higher version number but CUDA-only)
+[[native.steps]]
+cmd = [
+  "{venv_pip}", "install", "--no-deps",
+  "torch", "torchvision", "torchaudio",
+  "--index-url", "{amd_whl_index}",
+]
+
+# 8. Install PyTorch transitive deps (torch is already installed so pip won't
+#    replace it — it just fills in missing deps like filelock, pillow, etc.)
 [[native.steps]]
 cmd = [
   "{venv_pip}", "install",
@@ -96,25 +106,25 @@ cmd = [
   "--extra-index-url", "{pypi_index}",
 ]
 
-# 8. Clone ComfyUI
+# 9. Clone ComfyUI
 [[native.steps]]
 skip_if = ["test", "-d", "{comfyui_root}/ComfyUI/.git"]
 cmd = ["git", "clone", "{comfyui_repo}", "{comfyui_root}/ComfyUI"]
 
-# 9. Install ComfyUI Python dependencies
+# 10. Install ComfyUI Python dependencies
 [[native.steps]]
 cmd = ["{venv_pip}", "install", "-r", "{comfyui_root}/ComfyUI/requirements.txt"]
 
-# 10. Install ComfyUI-Manager
+# 11. Install ComfyUI-Manager
 [[native.steps]]
 skip_if = ["test", "-d", "{comfyui_root}/ComfyUI/custom_nodes/ComfyUI-Manager/.git"]
 cmd = ["git", "clone", "{manager_repo}", "{comfyui_root}/ComfyUI/custom_nodes/ComfyUI-Manager"]
 
-# 11. Install ComfyUI-Manager dependencies
+# 12. Install ComfyUI-Manager dependencies
 [[native.steps]]
 cmd = ["{venv_pip}", "install", "-r", "{comfyui_root}/ComfyUI/custom_nodes/ComfyUI-Manager/requirements.txt"]
 
-# 12. Write launch script
+# 13. Write launch script
 [[native.steps]]
 write_file = "{comfyui_root}/run_amd_gpu.sh"
 content = '''
@@ -136,11 +146,11 @@ PYTORCH_HIP_ALLOC_CONF="backend:native,expandable_segments:True,garbage_collecti
   "$@"
 '''
 
-# 13. Make launch script executable
+# 14. Make launch script executable
 [[native.steps]]
 cmd = ["chmod", "+x", "{comfyui_root}/run_amd_gpu.sh"]
 
-# 14. Write update script
+# 15. Write update script
 [[native.steps]]
 write_file = "{comfyui_root}/update/update_comfyui.sh"
 content = '''
@@ -156,7 +166,7 @@ git -C ComfyUI/custom_nodes/ComfyUI-Manager pull
 echo "Done."
 '''
 
-# 15. Make update script executable
+# 16. Make update script executable
 [[native.steps]]
 cmd = ["chmod", "+x", "{comfyui_root}/update/update_comfyui.sh"]
 
