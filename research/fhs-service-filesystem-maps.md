@@ -495,8 +495,8 @@ These need bind mounts to be usable.
 
 ## ComfyUI
 
-**See:** `docs/gfx1151/addendum.md` and
-`docs/gfx1151/updated-brief.md` for full layout design.
+**See:** `docs/comfyui/addendum.md` and
+`docs/comfyui/updated-brief.md` for full layout design.
 
 **Not a system service** — user-launched via `~/.local/bin/start-comfyui`.
 

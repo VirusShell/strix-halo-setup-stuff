@@ -23,7 +23,7 @@
 - `uv` — not yet installed, needed for Python 3.13 venv creation
 - `git` — should be available via apt
 
-**Directory structure**
+**Proposed Directory structure**
 ```
 ~/comfyui/
 ├── ComfyUI/              # git clone

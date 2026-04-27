@@ -16,7 +16,7 @@ MS-S1_MAX/                              # Workspace root
 ├── TODO.md                             # Backlog: open items and ideas
 ├── CODEBASE_MAP.md                     # THIS FILE
 ├── docs/                               # Documentation (live only)
-│   ├── gfx1151/                        # AMD Strix Halo (gfx1151) AI stack
+│   ├── comfyui/                        # AMD Strix Halo (gfx1151) AI stack
 │   │   ├── setup-guide.md              # Full native install guide (ROCm + ComfyUI)
 │   │   ├── updated-brief.md            # Condensed standalone reference
 │   │   ├── addendum.md                 # Directory architecture, pre-install findings
@@ -29,7 +29,7 @@ MS-S1_MAX/                              # Workspace root
 │       ├── setup-tool/                 # Setup tool design history
 │       │   ├── spec.md, service-management-ux-plan.md, service-research.md
 │       │   ├── audit-2026-04-24.md, manual-step-audit-2026-04-26.md
-│       └── gfx1151/                    # Abandoned approaches and session notes
+│       └── comfyui/                    # Abandoned approaches and session notes
 │           ├── kyuz0-toolbox-analysis.md
 │           └── install-session-notes.md
 ├── scripts/                            # Standalone utility scripts

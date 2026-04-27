@@ -57,7 +57,7 @@ revalidation-triggers:
 # ComfyUI gfx1151 Environment Variables & Launch Flags
 
 Cross-referenced against 7+ independent sources (source code, community projects,
-issue trackers). Each claim from `docs/gfx1151/comfyui-reqs.txt` (user-authored) is
+issue trackers). Each claim from `docs/comfyui/comfyui-reqs.txt` (user-authored) is
 evaluated with verdict, evidence, and recommended action.
 
 ---
