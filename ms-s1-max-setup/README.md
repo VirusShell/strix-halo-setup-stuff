@@ -21,8 +21,8 @@ python3 setup.py
 ```
 
 On first run, the tool writes sensible defaults to `config.toml` and shows
-a welcome screen. Change the infrastructure root or headless/desktop mode
-from the menus when ready (Settings and Host, respectively).
+a welcome screen. Change paths (compose directory, shared models directory)
+from Settings, and configure host-level options from the Host menu.
 
 ### Options
 
