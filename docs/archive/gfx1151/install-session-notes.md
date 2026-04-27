@@ -1,3 +1,5 @@
+> **SUPERSEDED** — Distrobox prereq fix shipped in v0.3.1, native install shipped in v0.9.0. Retained for session context.
+
 # ComfyUI install — session handoff
 
 **Date:** 2026-04-21

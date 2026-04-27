@@ -1,3 +1,5 @@
+> **SUPERSEDED** — 7/9 findings shipped in v0.10.0, headless removed, n8n hostname dropped. Retained for audit history.
+
 # Manual Step Audit — 2026-04-26
 
 Audit of all 12 service templates and core modules for the "tell don't do"

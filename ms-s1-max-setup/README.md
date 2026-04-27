@@ -50,9 +50,9 @@ ms-s1-max-setup/
 
 ## Scope
 
-See the authoritative specification at
-`../docs/setup-tool/spec.md` (outside the tool directory — development
-artifact, not shipped with the tool).
+See `CODEBASE_MAP.md` at the workspace root for architecture, module
+responsibilities, and template schema. The original spec is archived at
+`../docs/archive/setup-tool/spec.md` (superseded — code is authoritative).
 
 **Not in scope:**
 - BIOS modification (advisory only)

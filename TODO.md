@@ -4,7 +4,7 @@ Backlog of ideas, improvements, and known issues for ms-s1-max-setup.
 
 ## Open
 
-(none)
+- [ ] **Open WebUI service template**: Add Open WebUI as a docker-compose service. Research at `research/open-webui-research.md`. Key considerations: SQLite breaks on network storage (must use PostgreSQL or local volume), rapid release cadence with breaking changes, version pinning strategy.
 
 ## Done
 

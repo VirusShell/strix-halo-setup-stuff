@@ -15,24 +15,23 @@ only — no pip, no venv.
 MS-S1_MAX/                              # Workspace root
 ├── TODO.md                             # Backlog: open items and ideas
 ├── CODEBASE_MAP.md                     # THIS FILE
-├── docs/                               # Documentation
+├── docs/                               # Documentation (live only)
 │   ├── gfx1151/                        # AMD Strix Halo (gfx1151) AI stack
 │   │   ├── setup-guide.md              # Full native install guide (ROCm + ComfyUI)
 │   │   ├── updated-brief.md            # Condensed standalone reference
 │   │   ├── addendum.md                 # Directory architecture, pre-install findings
 │   │   ├── guide-review-2026-04-25.md  # Open issues in the guide
 │   │   ├── flags-research.md           # ComfyUI launch flags for gfx1151
-│   │   ├── comfyui-reqs.txt            # ComfyUI requirements checklist
-│   │   ├── kyuz0-toolbox-analysis.md   # Abandoned Docker approach analysis
-│   │   └── install-session-notes.md    # Session notes (distrobox->native pivot)
-│   ├── setup-tool/                     # Setup tool design history
-│   │   ├── spec.md                     # Original spec (code is authoritative)
-│   │   ├── service-management-ux-plan.md
-│   │   ├── service-research.md         # Install sources & ports
-│   │   ├── audit-2026-04-24.md         # Post-implementation audit
-│   │   └── manual-step-audit-2026-04-26.md
+│   │   └── comfyui-reqs.txt            # ComfyUI requirements checklist
 │   ├── fastflowlm.md                  # NPU runtime reference
-│   └── archive/                        # Compressed archives
+│   └── archive/                        # Superseded docs and compressed archives
+│       ├── archive.7z
+│       ├── setup-tool/                 # Setup tool design history
+│       │   ├── spec.md, service-management-ux-plan.md, service-research.md
+│       │   ├── audit-2026-04-24.md, manual-step-audit-2026-04-26.md
+│       └── gfx1151/                    # Abandoned approaches and session notes
+│           ├── kyuz0-toolbox-analysis.md
+│           └── install-session-notes.md
 ├── scripts/                            # Standalone utility scripts
 │   └── remove-anythingllm.sh           # Complete AnythingLLM removal
 ├── research/                           # Research output

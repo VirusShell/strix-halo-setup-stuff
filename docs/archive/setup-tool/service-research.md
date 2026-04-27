@@ -1,3 +1,5 @@
+> **SUPERSEDED** — Findings baked into service templates. Retained for sourcing notes.
+
 # Service Research — Install Methods & Default Ports
 
 > Research date: **2026-04-20**

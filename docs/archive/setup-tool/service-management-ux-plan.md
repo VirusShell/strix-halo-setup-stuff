@@ -1,3 +1,5 @@
+> **SUPERSEDED** — Shipped in v0.7.0. Retained for design rationale.
+
 # Plan: Better UX for Already-Installed Services
 
 ## Context

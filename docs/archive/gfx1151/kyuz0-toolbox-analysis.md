@@ -1,3 +1,5 @@
+> **SUPERSEDED** — Docker/distrobox approach abandoned in favor of native install. Retained for architectural insights.
+
 # kyuz0 ComfyUI Toolbox — Analysis
 
 > **Analyzed**: 2026-04-22

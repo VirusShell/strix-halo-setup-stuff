@@ -1,3 +1,8 @@
+> **SUPERSEDED** — This was the original implementation spec. The codebase has
+> diverged significantly (headless removed, infra_root replaced with [paths],
+> menu structure changed, config shape changed). The code and `CODEBASE_MAP.md`
+> are now authoritative. Retained for design rationale.
+
 # MS-S1 MAX Setup Tool — Specification for Implementation
 
 > Created: 2026-04-20
