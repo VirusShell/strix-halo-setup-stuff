@@ -1,6 +1,6 @@
 # Codebase Map — ms-s1-max-setup
 
-Last updated: 2026-04-28 | Tool version: 0.11.0
+Last updated: 2026-04-28 | Tool version: 0.12.0
 
 ## Project Overview
 
@@ -333,7 +333,7 @@ detect_status() combines both:
   neither            → "not installed"
 ```
 
-## Services Catalog (13 templates)
+## Services Catalog (14 templates)
 
 | Service | Method | Category | Detect By |
 |---------|--------|----------|-----------|
@@ -349,6 +349,7 @@ detect_status() combines both:
 | Traefik | docker-compose | Networking | container: traefik |
 | n8n | docker-compose | Automation | container: n8n |
 | AnythingLLM | docker-compose | Knowledge & Automation | container: anythingllm |
+| Open WebUI | docker-compose | Knowledge & Automation | container: open-webui |
 | Netdata | docker-compose | Monitoring | container: netdata |
 
 ## Tests

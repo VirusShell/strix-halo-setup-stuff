@@ -1,0 +1,63 @@
+name = "open-webui"
+display_name = "Open WebUI"
+category = "Knowledge & Automation"
+description = "Self-hosted AI chat platform with RAG, tools, and multi-provider support"
+install_method = "docker-compose"
+default_port = 3000
+detect_container = "open-webui"
+
+post_install_notes = """
+Open: http://localhost:{port}/
+
+First visit creates an admin account — choose a strong password.
+
+Connecting to LLM backends (Admin Settings -> Connections):
+  Lemonade Server:  http://host.docker.internal:13305/api/v1
+  textgen API:      http://host.docker.internal:5000/v1
+  Ollama:           http://host.docker.internal:11434
+
+Embeddings are offloaded to Ollama by default (RAG_EMBEDDING_ENGINE=ollama).
+If Ollama is not available, Open WebUI falls back to local SentenceTransformers
+(adds ~500 MB RAM per worker). To use a different engine, set
+RAG_EMBEDDING_ENGINE in the compose file.
+
+Data volume: open-webui (Docker named volume at /app/backend/data)
+  Contains: SQLite database, uploads, vector DB, config.
+
+Secret key: WEBUI_SECRET_KEY is auto-generated on first boot and stored
+  in the database. If you recreate the container AND lose the volume,
+  all sessions are invalidated. To make it portable, generate one:
+    openssl rand -hex 32
+  and set it in the compose file.
+
+Version pinning: The template uses :main (rolling). To pin to a specific
+  version for stability, edit the compose file:
+    image: ghcr.io/open-webui/open-webui:v0.9.2
+"""
+
+[docker_compose]
+filename = "docker-compose.yml"
+body = '''
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: unless-stopped
+    ports:
+      - "{port}:8080"
+    environment:
+      - WEBUI_SECRET_KEY=
+      - WEBUI_AUTH=True
+      - DEFAULT_USER_ROLE=pending
+      - ENABLE_SIGNUP=False
+      - RAG_EMBEDDING_ENGINE=ollama
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - ENABLE_AUTOCOMPLETE_GENERATION=False
+    volumes:
+      - open-webui:/app/backend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  open-webui:
+'''

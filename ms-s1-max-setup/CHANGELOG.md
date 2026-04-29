@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
 
+## [0.12.0] — 2026-04-28
+
+### Added
+- **Open WebUI service template.** Docker Compose template for Open WebUI,
+  a self-hosted AI chat platform with RAG, tools, and multi-provider support.
+  Standalone deployment (no bundled Ollama) — connects to host LLM backends
+  via `host.docker.internal`. Memory-optimized defaults: embeddings offloaded
+  to Ollama, autocomplete generation disabled. Post-install notes cover
+  connecting to Lemonade Server, textgen, and Ollama, plus secret key
+  management and version pinning.
+
 ## [0.11.0] — 2026-04-28
 
 ### Added
