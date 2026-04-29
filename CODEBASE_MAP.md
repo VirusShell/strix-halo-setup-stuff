@@ -1,6 +1,6 @@
 # Codebase Map — ms-s1-max-setup
 
-Last updated: 2026-04-26 | Tool version: 0.10.0
+Last updated: 2026-04-28 | Tool version: 0.11.0
 
 ## Project Overview
 
@@ -333,7 +333,7 @@ detect_status() combines both:
   neither            → "not installed"
 ```
 
-## Services Catalog (12 templates)
+## Services Catalog (13 templates)
 
 | Service | Method | Category | Detect By |
 |---------|--------|----------|-----------|
@@ -344,6 +344,7 @@ detect_status() combines both:
 | Lemonade Server | native | AI/ML | systemd: lemonade-server.service |
 | FastFlowLM | native | AI/ML | cmd: flm |
 | ComfyUI | native | AI/Creative | state tracking only |
+| textgen | native | AI/ML | state tracking only |
 | Portainer | docker-compose | Infrastructure | container: portainer |
 | Traefik | docker-compose | Networking | container: traefik |
 | n8n | docker-compose | Automation | container: n8n |

@@ -5,6 +5,8 @@ Backlog of ideas, improvements, and known issues for ms-s1-max-setup.
 ## Open
 
 - [ ] **Open WebUI service template**: Add Open WebUI as a docker-compose service. Research at `research/open-webui-research.md`. Key considerations: SQLite breaks on network storage (must use PostgreSQL or local volume), rapid release cadence with breaking changes, version pinning strategy.
+- [ ] **Rework service categories**: Current categories ("AI / Creative", "AI/ML", "Infrastructure", etc.) aren't useful for decision-making. Redesign to be more meaningful — touches all template files and `services.py` rendering.
+- [ ] **ComfyUI: test MIOpen (COMFYUI_ENABLE_MIOPEN=1)**: ComfyUI disables MIOpen on gfx1151 by default (`torch.backends.cudnn.enabled = False` in `model_management.py`) because gfx1150 (same RDNA 3.5 family) produces garbage output with it enabled ([TheRock#2393](https://github.com/ROCm/TheRock/issues/2393)). This costs significant VAE performance (11x speedup on RDNA3 discrete). Set `COMFYUI_ENABLE_MIOPEN=1` in `run_amd_gpu.sh` and check for visual artifacts. ROCm team is actively working on gfx1151 MIOpen support ([TheRock#2591](https://github.com/ROCm/TheRock/issues/2591)).
 
 ## Done
 

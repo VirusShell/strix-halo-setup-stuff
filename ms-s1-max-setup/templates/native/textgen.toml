@@ -1,0 +1,198 @@
+name = "textgen"
+display_name = "textgen"
+category = "AI/ML"
+description = "LLM inference UI with OpenAI-compatible API (ROCm GPU acceleration)"
+install_method = "native"
+default_port = 7860
+required_ports = [7860, 5000]
+
+post_install_notes = """
+Launch textgen:
+  {textgen_root}/run_amd_gpu.sh
+
+Web UI:
+  http://localhost:{port}
+
+OpenAI-compatible API:
+  http://localhost:{api_port}/v1
+  API docs: http://localhost:{api_port}/docs
+
+First launch will be slow — MIOpen compiles GPU kernels for your hardware.
+This is a one-time process; subsequent launches use the cached kernels.
+Kernel cache: ~/.config/miopen/
+
+Models:
+  Place models in {textgen_root}/textgen/user_data/models/.
+  GGUF files go directly in the folder.
+  Multi-file models go in subdirectories (e.g., Qwen_Qwen3-8B/).
+
+Persistent flags (edit instead of CLI args):
+  {textgen_root}/textgen/user_data/CMD_FLAGS.txt
+
+Useful flags (add to CMD_FLAGS.txt or pass to run_amd_gpu.sh):
+  --model MODEL          Auto-load a model on startup
+  --loader LOADER        Force loader (Transformers, llama.cpp, ExLlamav3_HF)
+  --ctx-size N           Context window size
+  --idle-timeout N       Auto-unload model after N minutes
+  --api-key KEY          Require API authentication
+  --nowebui              API-only mode (no Gradio UI)
+
+Directory layout:
+  {textgen_root}/
+  ├── textgen/              Git clone (server.py, user_data/, extensions/)
+  ├── python_embeded/       Python 3.13 venv with PyTorch ROCm
+  │   └── wheels/           Cached .whl files for rollback
+  ├── update/               Update scripts
+  └── run_amd_gpu.sh        Launch script
+"""
+
+[vars]
+textgen_root = "{home}/ai-stack/textgen"
+venv_pip = "{textgen_root}/python_embeded/bin/pip"
+venv_python = "{textgen_root}/python_embeded/bin/python"
+amd_whl_index = "https://repo.amd.com/rocm/whl/gfx1151/"
+pypi_index = "https://pypi.org/simple/"
+textgen_repo = "https://github.com/oobabooga/textgen.git"
+api_port = "5000"
+
+# -- Install steps -------------------------------------------------------------
+
+# 1. Download uv installer (skip if uv already at ~/.local/bin/)
+[[native.steps]]
+skip_if = ["test", "-x", "{home}/.local/bin/uv"]
+cmd = ["curl", "-LsSf", "-o", "/tmp/uv-install.sh", "https://astral.sh/uv/install.sh"]
+
+# 2. Run uv installer
+[[native.steps]]
+skip_if = ["test", "-x", "{home}/.local/bin/uv"]
+cmd = ["sh", "/tmp/uv-install.sh"]
+
+# 3. Clean up installer
+[[native.steps]]
+cmd = ["rm", "-f", "/tmp/uv-install.sh"]
+
+# 4. Create directory structure
+[[native.steps]]
+cmd = [
+  "mkdir", "-p",
+  "{textgen_root}/update",
+]
+
+# 5. Create Python 3.13 venv via uv (--seed installs pip)
+[[native.steps]]
+skip_if = ["test", "-d", "{textgen_root}/python_embeded/bin"]
+cmd = ["{home}/.local/bin/uv", "venv", "--seed", "--python", "3.13", "{textgen_root}/python_embeded"]
+
+# 6. Create wheels cache inside venv
+[[native.steps]]
+cmd = ["mkdir", "-p", "{textgen_root}/python_embeded/wheels"]
+
+# 7. Install PyTorch from AMD gfx1151 index (--no-deps first to prevent
+#    pip picking generic CUDA torch which has a higher version number)
+[[native.steps]]
+cmd = [
+  "{venv_pip}", "install", "--no-deps",
+  "torch", "torchvision", "torchaudio",
+  "--index-url", "{amd_whl_index}",
+]
+
+# 8. Install PyTorch transitive deps
+[[native.steps]]
+cmd = [
+  "{venv_pip}", "install",
+  "torch", "torchvision", "torchaudio",
+  "--index-url", "{amd_whl_index}",
+  "--extra-index-url", "{pypi_index}",
+]
+
+# 9. Clone textgen
+[[native.steps]]
+skip_if = ["test", "-d", "{textgen_root}/textgen/.git"]
+cmd = ["git", "clone", "{textgen_repo}", "{textgen_root}/textgen"]
+
+# 10. Install AMD requirements
+[[native.steps]]
+cmd = ["{venv_pip}", "install", "-r", "{textgen_root}/textgen/requirements/full/requirements_amd.txt"]
+
+# 11. Remove torchao — included in requirements_amd.txt but crashes on ROCm
+[[native.steps]]
+cmd = ["{venv_pip}", "uninstall", "-y", "torchao"]
+
+# 12. Symlink models_dir into textgen if configured
+[[native.steps]]
+requires_var = "models_dir"
+skip_if = ["test", "-L", "{textgen_root}/textgen/user_data/models"]
+cmd = ["bash", "-c", "rm -rf {textgen_root}/textgen/user_data/models && ln -s {models_dir} {textgen_root}/textgen/user_data/models"]
+
+# 13. Write CMD_FLAGS.txt
+[[native.steps]]
+write_file = "{textgen_root}/textgen/user_data/CMD_FLAGS.txt"
+content = "--api --listen --listen-port {port} --api-port {api_port}"
+
+# 14. Write launch script
+[[native.steps]]
+write_file = "{textgen_root}/run_amd_gpu.sh"
+content = '''
+#!/bin/bash
+cd "$(dirname "$0")"
+unset HSA_OVERRIDE_GFX_VERSION
+unset PYTHONPATH
+unset PYTHONHOME
+HSA_ENABLE_SDMA=0 \
+HSA_USE_SVM=0 \
+HIP_VISIBLE_DEVICES=0 \
+PYTORCH_HIP_ALLOC_CONF="backend:native,expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512" \
+./python_embeded/bin/python -s textgen/server.py "$@"
+'''
+
+# 15. Make launch script executable
+[[native.steps]]
+cmd = ["chmod", "+x", "{textgen_root}/run_amd_gpu.sh"]
+
+# 16. Write update script
+[[native.steps]]
+write_file = "{textgen_root}/update/update_textgen.sh"
+content = '''
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+echo "Updating textgen..."
+git -C textgen pull
+echo "Updating dependencies..."
+./python_embeded/bin/pip install -r textgen/requirements/full/requirements_amd.txt
+./python_embeded/bin/pip uninstall -y torchao 2>/dev/null || true
+echo "Done."
+'''
+
+# 17. Make update script executable
+[[native.steps]]
+cmd = ["chmod", "+x", "{textgen_root}/update/update_textgen.sh"]
+
+# -- Update steps --------------------------------------------------------------
+
+[[native.update_steps]]
+cmd = ["git", "-C", "{textgen_root}/textgen", "pull"]
+
+[[native.update_steps]]
+cmd = ["{venv_pip}", "install", "-r", "{textgen_root}/textgen/requirements/full/requirements_amd.txt"]
+
+[[native.update_steps]]
+cmd = ["{venv_pip}", "uninstall", "-y", "torchao"]
+
+# -- Uninstall steps -----------------------------------------------------------
+
+[[native.uninstall_steps]]
+cmd = ["rm", "-rf", "{textgen_root}/python_embeded"]
+
+[[native.uninstall_steps]]
+cmd = ["rm", "-rf", "{textgen_root}/textgen"]
+
+[[native.uninstall_steps]]
+cmd = ["rm", "-f", "{textgen_root}/run_amd_gpu.sh"]
+
+[[native.uninstall_steps]]
+cmd = ["rm", "-rf", "{textgen_root}/update"]
+
+[[native.uninstall_steps]]
+optional = "Remove the entire install directory ({textgen_root})?"
+cmd = ["rm", "-rf", "{textgen_root}"]

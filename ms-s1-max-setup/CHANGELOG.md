@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
 
+## [0.11.0] — 2026-04-28
+
+### Added
+- **textgen service template.** Native install template for oobabooga/textgen
+  (formerly text-generation-webui) with gfx1151 ROCm configuration. Same
+  pattern as ComfyUI: uv venv with Python 3.13, PyTorch from AMD gfx1151
+  wheel index, two-step install to prevent CUDA wheel contamination,
+  `torchao` removal (crashes on ROCm), launch script with HSA/HIP env vars,
+  `CMD_FLAGS.txt` with `--api --listen`. Ports 7860 (Gradio UI) + 5000
+  (OpenAI-compatible API), both checked for conflicts before install.
+  Offers `models_dir` symlink when configured. Includes update and
+  uninstall flows.
+
 ## [0.10.4] — 2026-04-27
 
 ### Fixed
