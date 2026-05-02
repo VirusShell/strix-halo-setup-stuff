@@ -28,3 +28,14 @@ Research entries in `research/` follow the entry format from `D:\ai\the-archive\
 - `docs/comfyui/comfyui-reqs.txt` — User-authored requirements and research notes (not fetched from external sources)
 - `docs/comfyui/setup-guide.md` — Install guide (needs updates per review doc)
 - `docs/comfyui/kyuz0-toolbox-analysis.md` — Analysis of kyuz0's toolbox approach
+
+### Cross-Service Research
+
+- `research/rocm-gfx1151-env-var-audit.md` — Env var consistency audit across all ROCm templates, cargo-cult candidates, template vs live config drift
+
+### TextGen Research
+
+- `research/textgen-installer-architecture.md` — Installer internals: one_click.py flows, hardcoded PyTorch URLs, custom Gradio fork, torchao problem, dependency lifecycle risks. Some recommendations may be superseded by the rework plan.
+- `research/textgen/PLAN-textgen-template-rework.md` — Investigation plan for reworking the template to work WITH TextGen's design instead of bypassing it. Covers portable build analysis, Vulkan vs ROCm evaluation, CMD_FLAGS.txt, and integration options.
+- `research/textgen/textgen-requirements-and-backends.md` — Complete analysis of portable vs full requirements, backend availability by tier, PyTorch sourcing, ExLlamaV3 gap, and whether custom ROCm builds are needed
+- `research/textgen/` — Source material: main branch (4.6.2), ROCm portable, Vulkan portable builds for comparison

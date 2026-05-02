@@ -183,11 +183,9 @@ cmd = ["git", "-C", "{comfyui_root}/ComfyUI/custom_nodes/ComfyUI-Manager", "pull
 
 # -- Uninstall steps -----------------------------------------------------------
 
+# Remove runtime — no user data here
 [[native.uninstall_steps]]
 cmd = ["rm", "-rf", "{comfyui_root}/python_embeded"]
-
-[[native.uninstall_steps]]
-cmd = ["rm", "-rf", "{comfyui_root}/ComfyUI"]
 
 [[native.uninstall_steps]]
 cmd = ["rm", "-f", "{comfyui_root}/run_amd_gpu.sh"]
@@ -195,10 +193,24 @@ cmd = ["rm", "-f", "{comfyui_root}/run_amd_gpu.sh"]
 [[native.uninstall_steps]]
 cmd = ["rm", "-rf", "{comfyui_root}/update"]
 
+# Move user data out before removing the source tree
+[[native.uninstall_steps]]
+skip_if = ["bash", "-c", "! test -d {comfyui_root}/ComfyUI"]
+cmd = ["bash", "-c", "mkdir -p {comfyui_root}/user_data && cd {comfyui_root}/ComfyUI && for d in models output user custom_nodes input; do [ -e $d ] && mv $d ../user_data/; done; true"]
+
+[[native.uninstall_steps]]
+cmd = ["rm", "-rf", "{comfyui_root}/ComfyUI"]
+
+# Offer to remove the preserved user data (models, outputs, workflows, custom nodes)
+[[native.uninstall_steps]]
+optional = "Also remove user data (models, outputs, workflows, custom nodes)?"
+cmd = ["rm", "-rf", "{comfyui_root}/user_data"]
+
+# Offer to remove snapshots
 [[native.uninstall_steps]]
 optional = "Also remove snapshots?"
 cmd = ["rm", "-rf", "{comfyui_root}/snapshots"]
 
+# Remove install directory if nothing is left
 [[native.uninstall_steps]]
-optional = "Remove the entire install directory ({comfyui_root})?"
-cmd = ["rm", "-rf", "{comfyui_root}"]
+cmd = ["bash", "-c", "rmdir {comfyui_root} 2>/dev/null || true"]

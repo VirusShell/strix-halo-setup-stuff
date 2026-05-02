@@ -18,5 +18,11 @@ ms-s1-max-setup/backups/
 .DS_Store
 Thumbs.db
 
+# Research source material (large downloads, not for version control)
+research/textgen/textgen-main-4.6.2/
+research/textgen/textgen-main-4.6.2.zip
+research/textgen/textgen-portable-*/
+research/textgen/*.tar.gz
+
 # Other
 kyuz0-comfyui-toolboxes

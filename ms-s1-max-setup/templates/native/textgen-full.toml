@@ -1,0 +1,109 @@
+name = "textgen-full"
+display_name = "TextGen (Full)"
+category = "AI/ML"
+description = "LLM inference UI — full install with Transformers, training, and llama.cpp (ROCm)"
+install_method = "native"
+default_port = 7860
+required_ports = [7860, 5000]
+menu_index = 21
+
+post_install_notes = """
+First launch (runs the one-click installer — select AMD when prompted):
+  {textgen_root}/run.sh
+
+  The first run downloads ~10 GB (Miniforge, PyTorch, dependencies).
+  Subsequent launches start immediately.
+
+Web UI:
+  http://localhost:{port}
+
+OpenAI-compatible API:
+  http://localhost:{api_port}/v1
+
+Models:
+  GGUF files go in {textgen_root}/textgen/user_data/models/
+  Multi-file models (Transformers, EXL3) go in subdirectories.
+
+Persistent flags:
+  {textgen_root}/textgen/user_data/CMD_FLAGS.txt
+  (or change settings in the web UI)
+
+Update:
+  {textgen_root}/textgen/update_wizard_linux.sh
+
+Directory layout:
+  {textgen_root}/
+  ├── textgen/              Git clone (server.py, user_data/, installer_files/)
+  └── run.sh                Launch script (sets env vars, calls start_linux.sh)
+"""
+
+[vars]
+textgen_root = "{home}/ai-stack/textgen"
+textgen_repo = "https://github.com/oobabooga/textgen.git"
+api_port = "5000"
+
+# -- Install steps -------------------------------------------------------------
+
+# 1. Create root directory
+[[native.steps]]
+cmd = ["mkdir", "-p", "{textgen_root}"]
+
+# 2. Clone textgen
+[[native.steps]]
+skip_if = ["test", "-d", "{textgen_root}/textgen/.git"]
+cmd = ["git", "clone", "{textgen_repo}", "{textgen_root}/textgen"]
+
+# 3. Write CMD_FLAGS.txt with defaults
+[[native.steps]]
+write_file = "{textgen_root}/textgen/user_data/CMD_FLAGS.txt"
+content = """--no-mmap
+--api
+--listen --listen-port {port}
+--api-port {api_port}"""
+
+# 4. Symlink models_dir into textgen if configured
+[[native.steps]]
+requires_var = "models_dir"
+skip_if = ["test", "-L", "{textgen_root}/textgen/user_data/models"]
+cmd = ["bash", "-c", "rm -rf {textgen_root}/textgen/user_data/models && ln -s {models_dir} {textgen_root}/textgen/user_data/models"]
+
+# 5. Write launcher with ROCm env vars
+[[native.steps]]
+write_file = "{textgen_root}/run.sh"
+content = '''
+#!/bin/bash
+export HSA_ENABLE_SDMA=0
+export HIP_VISIBLE_DEVICES=0
+export PYTORCH_TUNABLEOP_ENABLED=0
+export PYTORCH_HIP_ALLOC_CONF="backend:native,expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512"
+exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/textgen/start_linux.sh" "$@"
+'''
+
+# 6. Make launcher executable
+[[native.steps]]
+cmd = ["chmod", "+x", "{textgen_root}/run.sh"]
+
+# -- Update steps --------------------------------------------------------------
+
+[[native.update_steps]]
+cmd = ["git", "-C", "{textgen_root}/textgen", "pull"]
+
+# -- Uninstall steps -----------------------------------------------------------
+
+[[native.uninstall_steps]]
+cmd = ["rm", "-f", "{textgen_root}/run.sh"]
+
+# Preserve user data before removing the install
+[[native.uninstall_steps]]
+skip_if = ["bash", "-c", "! test -d {textgen_root}/textgen/user_data"]
+cmd = ["mv", "{textgen_root}/textgen/user_data", "{textgen_root}/user_data"]
+
+[[native.uninstall_steps]]
+cmd = ["rm", "-rf", "{textgen_root}/textgen"]
+
+[[native.uninstall_steps]]
+optional = "Also remove user data (models, settings, presets)?"
+cmd = ["rm", "-rf", "{textgen_root}/user_data"]
+
+[[native.uninstall_steps]]
+cmd = ["bash", "-c", "rmdir {textgen_root} 2>/dev/null || true"]

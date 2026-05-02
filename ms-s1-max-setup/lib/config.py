@@ -34,7 +34,7 @@ __all__ = [
 ]
 
 
-TOOL_VERSION = "0.12.0"
+TOOL_VERSION = "0.13.0"
 
 CONFIG_FILENAME = "config.toml"
 STATE_FILENAME = "state.toml"
