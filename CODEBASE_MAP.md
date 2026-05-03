@@ -1,6 +1,6 @@
 # Codebase Map — ms-s1-max-setup
 
-Last updated: 2026-05-03 | Tool version: 0.13.1
+Last updated: 2026-05-03 | Tool version: 0.14.0
 
 ## Project Overview
 
@@ -97,7 +97,7 @@ MS-S1_MAX/                              # Workspace root
 
 ### `lib/config.py` — Configuration Persistence
 
-- **Version**: `TOOL_VERSION = "0.13.1"`
+- **Version**: `TOOL_VERSION = "0.14.0"`
 - **Files**: `config.toml` (user prefs) + `state.toml` (activity log), both inside tool directory
 - **Read**: `load_or_init()` → `(config, state, first_run)`. Deep-merges with defaults. Runs `_migrate_infra_root()` on load and auto-saves if migration occurred.
 - **Write**: Custom TOML emitter (stdlib has no writer). Supports one level of sub-tables (e.g., `[service_config.open-webui]`). Raises `ValueError` if nesting exceeds two levels.
@@ -116,7 +116,7 @@ MS-S1_MAX/                              # Workspace root
 **config.toml shape:**
 ```toml
 [tool]
-version = "0.13.1"
+version = "0.14.0"
 [host]
 group = "ai-stack"             # shared group for non-home dirs
 [paths]

@@ -43,7 +43,7 @@ ms-s1-max-setup/
 │   ├── docker-compose/
 │   ├── native/
 │   └── distrobox/
-├── tests/                   # unittest suite (GRUB parser)
+├── tests/                   # unittest suite (GRUB parser, config system)
 ├── docs/                    # User-facing reference docs
 └── research/                # Research findings (background for decisions)
 ```
@@ -73,9 +73,14 @@ responsibilities, and template schema. The original spec is archived at
 python3 -m unittest discover tests
 ```
 
-The test suite focuses on GRUB parsing, because corrupting `/etc/default/grub`
-can render the machine unbootable. All other behavior is validated by manual
-testing on the target hardware.
+The test suite covers two areas:
+- **GRUB parsing** — because corrupting `/etc/default/grub` can render the
+  machine unbootable.
+- **Interactive config system** — config option parsing, selector validation,
+  config item building, finalization, TOML writer extensions, and persistence
+  round-trips.
+
+All other behavior is validated by manual testing on the target hardware.
 
 ## License
 
