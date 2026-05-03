@@ -2,7 +2,7 @@
 title: "Open WebUI — Service Addition Research"
 domain: self-hosted-ai-interfaces
 created: 2026-04-26
-last-verified: 2026-04-26
+last-verified: 2026-05-03
 verified-against: "Open WebUI v0.9.2 (released 2026-04-24), official docs at docs.openwebui.com, GitHub repo open-webui/open-webui"
 sources:
   - type: official-docs
@@ -79,7 +79,7 @@ Open WebUI is a self-hosted AI platform that provides a ChatGPT-style web interf
 | Frontend | SvelteKit | SPA, 32.7% of codebase |
 | Backend | FastAPI (async Python) | 35.4% of codebase |
 | Database | SQLite (default) or PostgreSQL | PostgreSQL recommended for production |
-| Vector DB | ChromaDB (default) | 9 options: PGVector, Qdrant, Milvus, Pinecone, MariaDB Vector, Elasticsearch, etc. |
+| Vector DB | ChromaDB (default) | 13 backends: PGVector, Qdrant, Milvus, Pinecone, MariaDB Vector, Elasticsearch, Weaviate, Oracle 23ai, S3Vector, OpenGauss, OpenSearch, ChromaDB HTTP |
 | Real-time | Socket.IO (WebSocket) | Redis required for multi-instance |
 
 **Message flow**: User -> WebSocket -> Auth middleware -> Chat router -> RAG retrieval (optional) -> Tool/function calling (optional) -> LLM API call -> Response stream back.
@@ -93,13 +93,14 @@ Source: [docs.openwebui.com/features](https://docs.openwebui.com/features/), [Gi
 
 **Confidence: HIGH** (official docs)
 
-Open WebUI does NOT assume a single backend. It supports three connection protocols:
+Open WebUI does NOT assume a single backend. It supports four connection methods:
 
 | Protocol | Use Case |
 |----------|----------|
 | **Ollama** | Native integration for local model management |
 | **OpenAI Chat Completions API** | Any provider implementing this standard |
 | **Open Responses** | Custom specification-based connections |
+| **Functions** | Custom pipe functions for programmatic connections |
 
 ### Specific Providers Confirmed in Docs
 
@@ -107,8 +108,8 @@ Open WebUI does NOT assume a single backend. It supports three connection protoc
 
 | Provider | Method | Notes |
 |----------|--------|-------|
-| OpenAI | Native API | GPT-4o, GPT-4.1, o3, o4-mini |
-| Anthropic | Native API | Claude Opus, Sonnet, Haiku |
+| OpenAI | OpenAI Chat Completions API | GPT-4o, GPT-4.1, o3, o4-mini |
+| Anthropic | OpenAI-compatible (built-in translation layer) | Claude Opus, Sonnet, Haiku |
 | Google Gemini | OpenAI-compatible | Via API |
 | Mistral AI | OpenAI-compatible | |
 | DeepSeek | OpenAI-compatible | |
@@ -162,17 +163,22 @@ docker run -d -p 3000:8080 -v open-webui:/app/backend/data --name open-webui ghc
 
 **Volume mount**: `/app/backend/data` — all persistent data (SQLite DB, uploads, cache, vector DB)
 
-**Official docker-compose.yaml** (from repo):
+**Official docker-compose.yaml** (from repo, simplified — `build:` block and some fields omitted):
 ```yaml
 services:
   ollama:
     image: ollama/ollama:${OLLAMA_DOCKER_TAG-latest}
     container_name: ollama
+    pull_policy: always
+    tty: true
     volumes:
       - ollama:/root/.ollama
     restart: unless-stopped
 
   open-webui:
+    build:
+      context: .
+      dockerfile: Dockerfile
     image: ghcr.io/open-webui/open-webui:${WEBUI_DOCKER_TAG-main}
     container_name: open-webui
     ports:
@@ -208,7 +214,7 @@ services:
 ### Alternative Deployment Methods
 
 - **pip**: `pip install open-webui && open-webui serve`
-- **uv**: `uvx --python 3.11 open-webui@latest serve`
+- **uv**: `DATA_DIR=~/.open-webui uvx --python 3.11 open-webui@latest serve`
 - **Kubernetes**: Helm chart, requires Redis for multi-replica
 - **Desktop app**: Available but not primary deployment method
 
@@ -294,7 +300,7 @@ Source: [docs.openwebui.com/features](https://docs.openwebui.com/features/)
 | Latest release | v0.9.2 | 2026-04-24 |
 | Release cadence | Multiple per week | Ongoing |
 | Languages | Python 35.4%, Svelte 32.7%, JS 24.2%, TS 5.1% | Current |
-| Docker pulls | 282M+ | 2026-04-26 |
+| Docker pulls | 317M+ | 2026-04-26 |
 
 **Assessment**: Extremely active project. One of the fastest-growing open-source AI tools. Rapid release cadence means features arrive quickly but also means upgrades need testing.
 
@@ -333,18 +339,18 @@ Source: [docs.openwebui.com/license](https://docs.openwebui.com/license/), [HN d
 | **Deployment** | Docker or pip (server-only) | Desktop installer OR Docker |
 | **RAG maturity** | Added as feature; good but secondary | Core design; superior per consensus |
 | **Document management** | Upload, search, knowledge bases | Workspaces, drag-and-drop, per-doc embedding status |
-| **Vector DBs** | 9 integrations | Built-in LanceDB + 5 external |
-| **Plugin/extension system** | Extensive: Python tools, MCP, pipelines, OpenAPI | Limited plugin ecosystem |
+| **Vector DBs** | 13 integrations | Built-in LanceDB + 7 external (8 total) |
+| **Plugin/extension system** | Extensive: Python tools, MCP, pipelines, OpenAPI | Agent skills + MCP + custom JS plugins |
 | **Multi-user** | RBAC, SSO/OIDC/LDAP, SCIM 2.0 | Workspace-based, role-based |
 | **Code execution** | Built-in sandbox | Limited |
 | **Image generation** | DALL-E, Gemini, ComfyUI | Limited |
-| **MCP support** | Native (v0.6.31+) | Not confirmed |
+| **MCP support** | Native (v0.6.31+) | Full MCP support (stdio/SSE/streamable HTTP, Desktop v1.8.0+) |
 | **Model management** | Pull/manage Ollama models from UI | Provider configuration |
 | **Web search** | Built-in with citations | Available |
 | **Voice/video** | Built-in calls | STT/TTS |
 | **Setup complexity** | Moderate (Docker knowledge helpful) | Simple (desktop app = click to run) |
 | **Resource usage** | 500MB-1.4GB idle | Lower (desktop app is lighter) |
-| **GitHub stars** | ~134k | ~54k |
+| **GitHub stars** | ~134k | ~59k |
 | **License** | Custom (branding requirements) | MIT |
 | **Default port** | 3000 (host) -> 8080 (container) | 3001 |
 
@@ -392,7 +398,7 @@ Source: [wz-it.com comparison](https://wz-it.com/en/blog/open-webui-vs-anythingl
 2. **Admin UI** — Settings panel (persisted to database by default)
 3. **Database persistence** — UI changes survive restarts when `ENABLE_PERSISTENT_CONFIG=True` (default)
 
-**Important**: When `ENABLE_PERSISTENT_CONFIG=True`, database values override environment variables after first boot. Set `RESET_CONFIG_ON_START=True` to force env vars to win on every startup.
+**Important**: When `ENABLE_PERSISTENT_CONFIG=True`, database values override environment variables after first boot. To force env vars to take precedence, set `ENABLE_PERSISTENT_CONFIG=False`. Note: `RESET_CONFIG_ON_START=True` only resets the `config.json` file, not database-persisted settings.
 
 ### Critical Environment Variables for Docker Deployment
 
@@ -485,7 +491,7 @@ For a docker-compose template in ms-s1-max-setup:
 
 5. **Single user**: For personal use, `WEBUI_AUTH=False` is an option but loses multi-user features. Better to auto-create admin with `WEBUI_ADMIN_EMAIL` + `WEBUI_ADMIN_PASSWORD` env vars.
 
-6. **Category**: "AI/ML" or a new "AI/Chat" category, alongside AnythingLLM.
+6. **Category**: "Knowledge & Automation" — matches AnythingLLM and n8n, the closest peers in the service catalog.
 
 7. **Detection**: `detect_container = "open-webui"`
 
