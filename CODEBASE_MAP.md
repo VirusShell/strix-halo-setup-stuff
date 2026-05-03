@@ -136,7 +136,7 @@ kernel_params = "2026-04-20"
 ### `lib/services.py` — Template Loader + Install Dispatch
 
 **Key types:**
-- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `required_ports` (list[int]), `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `source_path`, `menu_index`, `variant_of`, `variant_label`, `variant_description`
+- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `required_ports` (list[int]), `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `backends` list[dict], `source_path`, `menu_index`, `variant_of`, `variant_label`, `variant_description`
 - `DetectedStatus` dataclass — `is_installed`, `tracked`, `badge`, `detail`
 
 **Key functions:**
@@ -149,7 +149,8 @@ kernel_params = "2026-04-20"
   - **Path C** (untracked): Adopt prompt — `mark_installed()` to start tracking
 - `update_service(svc, tool_root, cfg, state, *, skip_apt_update=False)` → dispatch by method: compose→pull+up, native→custom steps or apt upgrade, distrobox→distrobox upgrade
 - `uninstall_service(svc, tool_root, cfg, state, *, templates=None)` → dispatch by method with Docker dependency guard. Calls `unmark_installed()` on success.
-- `_template_ctx(cfg, port, vars)` → substitution context: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
+- `_render_backends(backends, state, cfg)` → builds the backend connection listing with `[installed]`/`[not installed]` markers and dynamic port resolution (`cfg["ports"]` override → `default_port` fallback)
+- `_template_ctx(cfg, port, vars, *, state, backends)` → substitution context: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, `{backend_connections}`, plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
 - `_run_native_steps(svc_name, steps, ctx, *, phase)` → shared step runner for install, update, and uninstall phases. Supports `requires_var` modifier — skips step when named variable is empty/falsy.
 - `_install_native()` → builds context, delegates to `_run_native_steps()`
 - `_install_distrobox()` → ensures prereqs (auto-installs distrobox+podman), pre-creates volume host dirs, runs `distrobox create`
@@ -249,6 +250,22 @@ Each service is a `.toml` file. Required fields: `name`, `display_name`, `catego
 - `variant_description = "..."` — description shown in the variant sub-menu
 
 When a user selects a variant group, `select_service()` presents a sub-menu listing each variant with its label, description, and install status.
+
+**Backend connections (`[[backends]]`, optional):**
+
+Declares LLM backends that this service can connect to. Rendered as `{backend_connections}` in post_install_notes with install-status markers.
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `service` | yes | Template `name` to check in state, or `_external` for unmanaged services |
+| `label` | yes | Display name in the listing |
+| `url` | yes | Connection URL; may contain `{port}` for dynamic resolution |
+| `default_port` | no | Fallback port when `{port}` is in URL and no config override exists |
+| `alt_service` | no | Alternative service name to check (for variant groups, e.g., `textgen-full`) |
+| `note` | no | Marker text for `_external` services (e.g., "not managed by this tool") |
+
+**Compose body placeholders:**
+- `{port}`, `{home}`, `{compose_dir}`, `{infra_root}` (deprecated), `{secret_hex}` (generates 64-char random hex string via `secrets.token_hex(32)`)
 
 **Native step types:**
 ```toml
@@ -380,4 +397,4 @@ detect_status() combines both:
 - **State mutations save immediately** to disk
 - **Backups** stored under `<tool_root>/backups/` before any file overwrite
 - **ANSI colors** auto-disabled off-TTY via `ui.configure_colors()`
-- **Template substitution** uses Python str.format() — keys: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, plus `[vars]`
+- **Template substitution** uses Python str.format() — post_install_notes keys: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, `{backend_connections}`, plus `[vars]`. Compose body keys: `{port}`, `{home}`, `{compose_dir}`, `{infra_root}` (deprecated), `{secret_hex}`.

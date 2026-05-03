@@ -9,6 +9,7 @@ tool writes it, substitutes placeholders, then runs
 from __future__ import annotations
 
 import os
+import secrets
 import tomllib
 from pathlib import Path
 
@@ -113,6 +114,7 @@ def install_compose_service(
         compose_dir=str(compose_dir),
         infra_root=str(compose_dir.parent),  # deprecated
         home=home,
+        secret_hex=secrets.token_hex(32),
     )
     compose_path = target_dir / filename
 

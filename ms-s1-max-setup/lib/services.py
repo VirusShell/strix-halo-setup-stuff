@@ -91,6 +91,7 @@ class ServiceTemplate:
     native: dict = field(default_factory=dict)
     distrobox: dict = field(default_factory=dict)
     vars: dict = field(default_factory=dict)
+    backends: list[dict] = field(default_factory=list)
     source_path: Path | None = None
     menu_index: int | None = None
     variant_of: str | None = None
@@ -148,6 +149,7 @@ def _parse_template(path: Path) -> ServiceTemplate:
         native=data.get("native", {}),
         distrobox=data.get("distrobox", {}),
         vars=data.get("vars", {}),
+        backends=data.get("backends", []),
         source_path=path,
         variant_of=data.get("variant_of"),
         variant_label=data.get("variant_label"),
@@ -445,7 +447,7 @@ def install_service(
         ui.section("Post-install notes")
         try:
             rendered = svc.post_install_notes.format(
-                **_template_ctx(cfg, port, svc.vars)
+                **_template_ctx(cfg, port, svc.vars, state=state, backends=svc.backends)
             )
         except (KeyError, IndexError) as exc:
             ui.warn(f"Unknown placeholder in {svc.name} post_install_notes: {exc}")
@@ -723,8 +725,33 @@ def _resolve_port(
 _NATIVE_STEP_KEYS = {"cmd", "write_file", "content", "sudo", "optional", "skip_if", "append", "requires_var"}
 
 
+def _render_backends(backends: list[dict], state: dict, cfg: dict) -> str:
+    if not backends:
+        return ""
+    installed = state.get("installed", {})
+    port_overrides = cfg.get("ports", {})
+    lines = ["Connecting to LLM backends (Admin Settings -> Connections):"]
+    for b in backends:
+        svc = b.get("service", "")
+        label = b.get("label", svc)
+        url = b.get("url", "")
+        if "{port}" in url:
+            port = port_overrides.get(svc, b.get("default_port"))
+            if port is not None:
+                url = url.format(port=port)
+        if svc == "_external":
+            marker = f"({b.get('note', 'external')})"
+        else:
+            alt = b.get("alt_service")
+            is_installed = svc in installed or (alt and alt in installed)
+            marker = "[installed]" if is_installed else "[not installed]"
+        lines.append(f"  {label + ':':<20s} {url}  {marker}")
+    return "\n".join(lines)
+
+
 def _template_ctx(
-    cfg: dict, port: int | None, template_vars: dict | None = None
+    cfg: dict, port: int | None, template_vars: dict | None = None,
+    *, state: dict | None = None, backends: list[dict] | None = None,
 ) -> dict:
     """Shared placeholder context for template substitution.
 
@@ -753,6 +780,11 @@ def _template_ctx(
         "group": cfg["host"].get("group", "ai-stack"),
         "gc_threshold": "0.9" if (mem and mem >= 128) else "0.8",
     }
+    ctx["backend_connections"] = (
+        _render_backends(backends, state, cfg)
+        if backends and state is not None
+        else ""
+    )
     if template_vars:
         for key, value in template_vars.items():
             if key not in ctx:
