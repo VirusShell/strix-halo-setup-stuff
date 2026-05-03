@@ -376,13 +376,10 @@ def main_menu(tool_root: Path) -> int:
     if log_path:
         ui.info(f"Logging to {log_path}")
 
+    if state.get("reboot_pending") and host_mod.kernel_params_applied():
+        state = config_mod.set_reboot_pending(tool_root, state, False)
+
     while True:
-        if state.get("reboot_pending"):
-            ui.warn(
-                "Pending reboot — kernel parameter changes from a previous run "
-                "haven't taken effect yet."
-            )
-            print()
         items = [
             ("1", "Host", "Kernel params, directories, groups", None),
             ("2", "Services", "Install and configure individual tools", None),
@@ -392,6 +389,11 @@ def main_menu(tool_root: Path) -> int:
         ]
         header = f"MS-S1 MAX Setup Tool · v{__version__}"
         subheader = detect.brief_environment_line(cfg)
+        if state.get("reboot_pending"):
+            subheader += (
+                "\n\n  ⚠ Pending reboot — kernel parameter changes "
+                "from a previous run haven't taken effect yet."
+            )
         choice = ui.render_menu(header, items, subheader=subheader)
         if choice == "q":
             return 0

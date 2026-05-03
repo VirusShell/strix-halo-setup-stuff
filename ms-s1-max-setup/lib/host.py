@@ -16,6 +16,7 @@ from . import detect, ui, utils
 
 
 GRUB_DEFAULT_PATH = Path("/etc/default/grub")
+PROC_CMDLINE = Path("/proc/cmdline")
 
 # Target kernel parameters:
 #   ttm.pages_limit=32505856  (minimum — larger is OK, kept as-is)
@@ -124,6 +125,21 @@ def _token_value(token: str) -> str | None:
     if "=" in token:
         return token.split("=", 1)[1]
     return None
+
+
+def kernel_params_applied() -> bool:
+    """Check whether the target kernel params are present in the running kernel."""
+    try:
+        cmdline = PROC_CMDLINE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    for tok in parse_cmdline_tokens(cmdline):
+        if _token_key(tok) == TARGET_TTM_PAGES_LIMIT:
+            try:
+                return int(_token_value(tok) or "0") >= TARGET_TTM_PAGES_LIMIT_MIN
+            except ValueError:
+                return False
+    return False
 
 
 @dataclass(frozen=True)
