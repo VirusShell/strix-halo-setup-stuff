@@ -11,6 +11,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
 
+## [0.13.0] — 2026-05-02
+
+### Added
+- **TextGen (GGUF) service template.** Portable Vulkan build for
+  GGUF/llama.cpp models. Downloads the pre-built portable release from
+  GitHub (v4.6.2), writes CMD_FLAGS.txt with `--no-mmap --api --listen`,
+  and generates a minimal launcher that delegates to TextGen's own
+  `start_linux.sh`. No ROCm, no PyTorch, no custom venv — Vulkan RADV
+  provides native gfx1151 support. Menu index 20.
+- **TextGen (Full) service template.** Full install with Transformers,
+  training, and llama.cpp via ROCm. Clones the repo and lets TextGen's
+  own `one_click.py` handle Miniforge, conda, PyTorch, and dependencies
+  on first run (user selects GPU interactively). Launcher sets ROCm env
+  vars (`HSA_ENABLE_SDMA=0`, `HIP_VISIBLE_DEVICES=0`,
+  `PYTORCH_TUNABLEOP_ENABLED=0`, `PYTORCH_HIP_ALLOC_CONF`) and delegates
+  to `start_linux.sh`. Update via `git pull` (one_click.py handles deps).
+  Menu index 21.
+- **ROCm gfx1151 env var audit.** Cross-service audit at
+  `research/rocm-gfx1151-env-var-audit.md` documenting which env vars
+  are runtime-level (affect all ROCm apps) vs app-specific, identifying
+  cargo-cult candidates (`HSA_USE_SVM=0`), and tracking gaps between
+  templates.
+- **TextGen research docs.** Installer architecture analysis, portable vs
+  full requirements comparison, backend availability matrix, Vulkan vs
+  ROCm evaluation for gfx1151, CMD_FLAGS.txt mechanism, and rework plan.
+
+### Changed
+- **TextGen templates reworked to work WITH TextGen's design.** The old
+  template bypassed the official installer entirely (custom venv,
+  experimental ROCm wheels, manual requirements, torchao hack). The new
+  templates use TextGen's own launch scripts, installer, and CMD_FLAGS.txt
+  mechanism. Two templates replace one: GGUF-only (Vulkan) for users who
+  just need llama.cpp inference, and Full for users who need Transformers,
+  training, or multiple backends.
+- **ComfyUI uninstall steps improved.** User data (models, outputs,
+  workflows, custom nodes) is now preserved by moving it out of the clone
+  before removal. Optional prompts offer to delete user data and snapshots
+  separately. Install directory is cleaned up with `rmdir` only if empty.
+
+### Removed
+- **Old textgen service template** (`textgen.toml`). Replaced by
+  `textgen-gguf.toml` and `textgen-full.toml`.
+
 ## [0.12.0] — 2026-04-28
 
 ### Added

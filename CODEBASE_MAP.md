@@ -344,7 +344,8 @@ detect_status() combines both:
 | Lemonade Server | native | AI/ML | systemd: lemonade-server.service |
 | FastFlowLM | native | AI/ML | cmd: flm |
 | ComfyUI | native | AI/Creative | state tracking only |
-| textgen | native | AI/ML | state tracking only |
+| TextGen (GGUF) | native | AI/ML | state tracking only |
+| TextGen (Full) | native | AI/ML | state tracking only |
 | Portainer | docker-compose | Infrastructure | container: portainer |
 | Traefik | docker-compose | Networking | container: traefik |
 | n8n | docker-compose | Automation | container: n8n |
