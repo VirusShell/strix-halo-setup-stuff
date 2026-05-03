@@ -18,6 +18,12 @@ Template schema (per file):
     detect_cmd = "distrobox"             # optional binary on PATH
     post_install_notes = ""              # optional multi-line
 
+    # Variant grouping (optional) — templates sharing the same variant_of
+    # key appear as a single menu entry with a sub-choice prompt:
+    variant_of = "textgen"        # group key; all variants must match
+    variant_label = "Full (ROCm)"  # label shown in the variant sub-menu
+    variant_description = "..."    # description shown in the variant sub-menu
+
     # Template-level variables — merged into the substitution context so
     # templates can define constants (like a version) in one place:
     [vars]
@@ -87,6 +93,9 @@ class ServiceTemplate:
     vars: dict = field(default_factory=dict)
     source_path: Path | None = None
     menu_index: int | None = None
+    variant_of: str | None = None
+    variant_label: str | None = None
+    variant_description: str | None = None
 
 
 # -- Loading ------------------------------------------------------------------
@@ -140,6 +149,9 @@ def _parse_template(path: Path) -> ServiceTemplate:
         distrobox=data.get("distrobox", {}),
         vars=data.get("vars", {}),
         source_path=path,
+        variant_of=data.get("variant_of"),
+        variant_label=data.get("variant_label"),
+        variant_description=data.get("variant_description"),
     )
 
 
@@ -153,23 +165,44 @@ def render_menu_entries(
 
     Entries are grouped by category using empty-key header rows.
     Each service gets a sequential numeric key starting at 1.
+
+    Templates that share a ``variant_of`` key are collapsed into a single
+    menu entry.  All templates in the group receive the same ``menu_index``
+    so that ``select_service`` can find the full group later.
     """
     entries: list[tuple] = []
     last_cat = None
     index = 1
+    seen_variants: set[str] = set()
+    variant_indices: dict[str, int] = {}
+
     for svc in templates:
+        if svc.variant_of:
+            if svc.variant_of in seen_variants:
+                svc.menu_index = variant_indices[svc.variant_of]
+                continue
+            seen_variants.add(svc.variant_of)
+
         if svc.category != last_cat:
             entries.append(("", svc.category, "", None))
             last_cat = svc.category
-        done = detect_status(svc, state).is_installed
+
+        if svc.variant_of:
+            group = [t for t in templates if t.variant_of == svc.variant_of]
+            done = any(detect_status(t, state).is_installed for t in group)
+        else:
+            done = detect_status(svc, state).is_installed
+
         entries.append((str(index), svc.display_name, svc.description, done))
-        svc.menu_index = index  # attached for by_index lookup
+        svc.menu_index = index
+        if svc.variant_of:
+            variant_indices[svc.variant_of] = index
         index += 1
     return entries
 
 
 def by_index(templates: list[ServiceTemplate], key: str) -> ServiceTemplate | None:
-    """Return the template matching the numeric menu key, or None."""
+    """Return the *first* template matching the numeric menu key, or None."""
     try:
         idx = int(key)
     except ValueError:
@@ -177,6 +210,47 @@ def by_index(templates: list[ServiceTemplate], key: str) -> ServiceTemplate | No
     for svc in templates:
         if svc.menu_index == idx:
             return svc
+    return None
+
+
+def select_service(
+    templates: list[ServiceTemplate], key: str, state: dict
+) -> ServiceTemplate | None:
+    """Return the template for ``key``, prompting for variant if needed.
+
+    When the key maps to a variant group (multiple templates sharing the
+    same ``variant_of``), a sub-menu is shown so the user can choose which
+    variant to install or manage.
+    """
+    try:
+        idx = int(key)
+    except ValueError:
+        return None
+    matches = [svc for svc in templates if svc.menu_index == idx]
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+
+    items: list[tuple] = []
+    for i, svc in enumerate(matches, 1):
+        status = detect_status(svc, state)
+        label = svc.variant_label or svc.display_name
+        desc = svc.variant_description or svc.description
+        items.append((str(i), label, desc, status.is_installed))
+    items.append(("b", "Back", "", None))
+
+    choice = ui.render_menu(
+        f"{matches[0].display_name} — Choose variant", items,
+    )
+    if choice in ("b", None):
+        return None
+    try:
+        ci = int(choice)
+    except ValueError:
+        return None
+    if 1 <= ci <= len(matches):
+        return matches[ci - 1]
     return None
 
 

@@ -110,7 +110,7 @@ def run_services_menu(tool_root, cfg, state):
         if choice == "u":
             state = _run_bulk_update(tool_root, cfg, state, templates)
             continue
-        svc = services_mod.by_index(templates, choice)
+        svc = services_mod.select_service(templates, choice, state)
         if svc is None:
             ui.warn(f"Unknown selection: {choice}")
             continue

@@ -11,6 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
 
+## [0.13.1] — 2026-05-02
+
+### Added
+- **Template variant grouping** — templates can declare `variant_of`,
+  `variant_label`, and `variant_description` to appear as a single menu
+  entry with a sub-choice prompt. Eliminates duplicate entries for
+  services that offer multiple install modes (e.g., TextGen Full vs GGUF).
+- `services.select_service()` — resolves a menu key to a template,
+  presenting a variant sub-menu when the key maps to a variant group.
+
+### Changed
+- **TextGen templates** now use the variant system: one "TextGen" menu
+  entry with a "Choose variant" sub-menu (Full ROCm vs GGUF-only Vulkan)
+  instead of two separate entries.
+- `setup.py` uses `select_service()` instead of `by_index()` for service
+  selection.
+
 ## [0.13.0] — 2026-05-02
 
 ### Added

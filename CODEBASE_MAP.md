@@ -1,6 +1,6 @@
 # Codebase Map — ms-s1-max-setup
 
-Last updated: 2026-04-28 | Tool version: 0.12.0
+Last updated: 2026-05-02 | Tool version: 0.13.0
 
 ## Project Overview
 
@@ -68,6 +68,8 @@ MS-S1_MAX/                              # Workspace root
     │   │   ├── lemonade.toml
     │   │   ├── fastflowlm.toml
     │   │   ├── comfyui.toml
+    │   │   ├── textgen-full.toml       # TextGen variant group
+    │   │   ├── textgen-gguf.toml       # TextGen variant group
     │   │   └── distrobox.toml
     │   └── distrobox/                  # Distrobox container services (empty)
     ├── tests/
@@ -134,12 +136,13 @@ kernel_params = "2026-04-20"
 ### `lib/services.py` — Template Loader + Install Dispatch
 
 **Key types:**
-- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `required_ports` (list[int]), `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `source_path`, `menu_index`
+- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `required_ports` (list[int]), `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `source_path`, `menu_index`, `variant_of`, `variant_label`, `variant_description`
 - `DetectedStatus` dataclass — `is_installed`, `tracked`, `badge`, `detail`
 
 **Key functions:**
 - `load_all(templates_dir)` → list of `ServiceTemplate`, sorted by (category, display_name)
 - `detect_status(svc, state)` → combines state.toml tracking + live probes
+- `select_service(templates, key, state)` → resolves menu key to a template; shows variant sub-menu when key maps to a variant group (multiple templates sharing `variant_of`)
 - `install_service(svc, tool_root, cfg, state, *, templates=None)` → the main install/manage flow:
   - **Path A** (not installed): Resolve port → confirm → dispatch → mark installed
   - **Path B** (tracked): Action menu — update / redeploy / uninstall / back
@@ -240,6 +243,13 @@ Each service is a `.toml` file. Required fields: `name`, `display_name`, `catego
 - `required_ports = [80, 443]` — ports that must be free before install (checked in `install_service()`, skipped during redeploy)
 - `[docker_compose] pre_create_dirs = ["{home}/ai-stack/foo/bar"]` — host directories created before compose up
 
+**Variant grouping fields (optional):**
+- `variant_of = "textgen"` — group key; templates sharing this value appear as one menu entry
+- `variant_label = "Full (ROCm)"` — label shown in the variant sub-menu
+- `variant_description = "..."` — description shown in the variant sub-menu
+
+When a user selects a variant group, `select_service()` presents a sub-menu listing each variant with its label, description, and install status.
+
 **Native step types:**
 ```toml
 [[native.steps]]
@@ -285,7 +295,9 @@ Accessed via `svc.native.get("uninstall", {})`. Also used by `update_service()` 
 ### Service Install / Manage Flow
 ```
 User selects service number in Services menu
-  → services_mod.by_index(templates, choice)
+  → services_mod.select_service(templates, choice, state)
+    → single template: returns it directly
+    → variant group: shows sub-menu, user picks variant, returns chosen template
   → services_mod.install_service(svc, tool_root, cfg, state, templates=templates)
     → detect_status(svc, state) — check state.toml + live probes
     → Path A (not installed):
@@ -344,8 +356,9 @@ detect_status() combines both:
 | Lemonade Server | native | AI/ML | systemd: lemonade-server.service |
 | FastFlowLM | native | AI/ML | cmd: flm |
 | ComfyUI | native | AI/Creative | state tracking only |
-| TextGen (GGUF) | native | AI/ML | state tracking only |
-| TextGen (Full) | native | AI/ML | state tracking only |
+| TextGen (variant group) | native | AI/ML | state tracking only |
+|   → textgen-gguf | | | GGUF-only (Vulkan) |
+|   → textgen-full | | | Full (ROCm) — Transformers, training, llama.cpp |
 | Portainer | docker-compose | Infrastructure | container: portainer |
 | Traefik | docker-compose | Networking | container: traefik |
 | n8n | docker-compose | Automation | container: n8n |

@@ -1,11 +1,13 @@
 name = "textgen-gguf"
-display_name = "TextGen (GGUF)"
+display_name = "TextGen"
 category = "AI/ML"
-description = "LLM inference UI — portable Vulkan build for GGUF/llama.cpp models"
+description = "LLM inference UI with OpenAI-compatible API"
 install_method = "native"
 default_port = 7860
 required_ports = [7860, 5000]
-menu_index = 20
+variant_of = "textgen"
+variant_label = "GGUF-only (Vulkan)"
+variant_description = "Portable Vulkan build — GGUF models only, no ROCm needed"
 
 post_install_notes = """
 First launch:

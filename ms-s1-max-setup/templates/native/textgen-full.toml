@@ -1,11 +1,13 @@
 name = "textgen-full"
-display_name = "TextGen (Full)"
+display_name = "TextGen"
 category = "AI/ML"
-description = "LLM inference UI — full install with Transformers, training, and llama.cpp (ROCm)"
+description = "LLM inference UI with OpenAI-compatible API"
 install_method = "native"
 default_port = 7860
 required_ports = [7860, 5000]
-menu_index = 21
+variant_of = "textgen"
+variant_label = "Full (ROCm)"
+variant_description = "Transformers, training, and llama.cpp"
 
 post_install_notes = """
 First launch (runs the one-click installer — select AMD when prompted):
