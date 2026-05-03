@@ -373,9 +373,6 @@ def main_menu(tool_root: Path) -> int:
         verbose=log_cfg.get("verbose", False),
         keep_last=log_cfg.get("keep_last", 10),
     )
-    if log_path:
-        ui.info(f"Logging to {log_path}")
-
     if state.get("reboot_pending") and host_mod.kernel_params_applied():
         state = config_mod.set_reboot_pending(tool_root, state, False)
 
@@ -389,6 +386,8 @@ def main_menu(tool_root: Path) -> int:
         ]
         header = f"MS-S1 MAX Setup Tool · v{__version__}"
         subheader = detect.brief_environment_line(cfg)
+        if log_path:
+            subheader += f"  |  Log: {log_path.name}"
         if state.get("reboot_pending"):
             subheader += (
                 "\n\n  ⚠ Pending reboot — kernel parameter changes "

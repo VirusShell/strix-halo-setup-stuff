@@ -72,6 +72,29 @@ from . import compose, detect, ui, utils
 
 SUPPORTED_METHODS = {"docker-compose", "native", "distrobox"}
 
+_CONFIG_OPTION_TYPES = {"text", "bool", "choice", "port"}
+
+
+@dataclass
+class ConfigOption:
+    key: str
+    label: str
+    type: str
+    default: str | int | bool
+    choices: list[str] | None = None
+    true_value: str = "True"
+    false_value: str = "False"
+
+
+@dataclass
+class _ConfigItem:
+    index: int
+    label: str
+    key: str
+    type: str
+    value: str | int | bool
+    option: ConfigOption | None
+
 
 @dataclass
 class ServiceTemplate:
@@ -92,6 +115,7 @@ class ServiceTemplate:
     distrobox: dict = field(default_factory=dict)
     vars: dict = field(default_factory=dict)
     backends: list[dict] = field(default_factory=list)
+    config_options: list[ConfigOption] = field(default_factory=list)
     source_path: Path | None = None
     menu_index: int | None = None
     variant_of: str | None = None
@@ -120,6 +144,34 @@ def load_all(templates_dir: Path) -> list[ServiceTemplate]:
     return loaded
 
 
+def _parse_config_option(raw: dict, template_path: Path) -> ConfigOption:
+    for field_name in ("key", "label", "type", "default"):
+        if field_name not in raw:
+            raise KeyError(
+                f"config_option missing '{field_name}' in {template_path.name}"
+            )
+    opt_type = raw["type"]
+    if opt_type not in _CONFIG_OPTION_TYPES:
+        raise ValueError(
+            f"config_option type must be one of {sorted(_CONFIG_OPTION_TYPES)}, "
+            f"got '{opt_type}' in {template_path.name}"
+        )
+    if opt_type == "choice" and not raw.get("choices"):
+        raise ValueError(
+            f"config_option '{raw['key']}' type=choice requires 'choices' list "
+            f"in {template_path.name}"
+        )
+    return ConfigOption(
+        key=raw["key"],
+        label=raw["label"],
+        type=raw["type"],
+        default=raw["default"],
+        choices=raw.get("choices"),
+        true_value=raw.get("true_value", "True"),
+        false_value=raw.get("false_value", "False"),
+    )
+
+
 def _parse_template(path: Path) -> ServiceTemplate:
     with open(path, "rb") as fh:
         data = tomllib.load(fh)
@@ -132,6 +184,10 @@ def _parse_template(path: Path) -> ServiceTemplate:
     for key in required:
         if key not in data:
             raise KeyError(f"Missing required key: {key}")
+    config_options = [
+        _parse_config_option(opt, path)
+        for opt in data.get("config_options", [])
+    ]
     return ServiceTemplate(
         name=data["name"],
         display_name=data["display_name"],
@@ -150,6 +206,7 @@ def _parse_template(path: Path) -> ServiceTemplate:
         distrobox=data.get("distrobox", {}),
         vars=data.get("vars", {}),
         backends=data.get("backends", []),
+        config_options=config_options,
         source_path=path,
         variant_of=data.get("variant_of"),
         variant_label=data.get("variant_label"),
@@ -411,7 +468,24 @@ def install_service(
 
     # Path A — Normal install (also reached after successful redeploy teardown)
     is_redeploy = locals().get("is_redeploy", False)
-    port = _resolve_port(svc, cfg, tool_root, skip_collision_check=is_redeploy)
+
+    screen_result = _run_config_screen(svc, cfg, tool_root, is_redeploy=is_redeploy)
+    if screen_result is not None:
+        port = screen_result["port"]
+        config_values = screen_result["config_values"]
+        config_rendered = screen_result["config_rendered"]
+        items = _build_config_items(svc, cfg)
+        for item in items:
+            if item.key == "port" and port is not None:
+                item.value = port
+            elif item.key in config_values:
+                item.value = config_values[item.key]
+        _check_port_collisions(items, svc, cfg, tool_root, is_redeploy=is_redeploy)
+        port = next((it.value for it in items if it.key == "port"), port)
+    else:
+        port = None
+        config_values = {}
+        config_rendered = {}
 
     if svc.required_ports and not is_redeploy:
         blocked = []
@@ -433,21 +507,30 @@ def install_service(
         return False, state
 
     if svc.install_method == "docker-compose":
-        ok, state = compose.install_compose_service(svc, tool_root, cfg, port, state)
+        ok, state = compose.install_compose_service(
+            svc, tool_root, cfg, port, state,
+            config_rendered=config_rendered,
+        )
     elif svc.install_method == "native":
-        ok = _install_native(svc, port, cfg)
+        ok = _install_native(svc, port, cfg, config_rendered=config_rendered)
     elif svc.install_method == "distrobox":
         ok, state = _install_distrobox(svc, tool_root, cfg, state)
     else:
         ui.error(f"Unknown install method: {svc.install_method}")
         return False, state
 
+    if ok and config_values:
+        config_mod.save_service_config(tool_root, cfg, svc.name, config_values)
+
     if ok and svc.post_install_notes:
         print()
         ui.section("Post-install notes")
         try:
             rendered = svc.post_install_notes.format(
-                **_template_ctx(cfg, port, svc.vars, state=state, backends=svc.backends)
+                **_template_ctx(
+                    cfg, port, svc.vars, state=state,
+                    backends=svc.backends, config_values=config_rendered,
+                )
             )
         except (KeyError, IndexError) as exc:
             ui.warn(f"Unknown placeholder in {svc.name} post_install_notes: {exc}")
@@ -694,6 +777,192 @@ def _resolve_port(
     return port
 
 
+# -- Interactive config screen -----------------------------------------------
+
+
+def _build_config_items(svc: ServiceTemplate, cfg: dict) -> list[_ConfigItem]:
+    """Build the ordered list of config items with resolved current values.
+
+    Port is synthesized as item #1 from ``default_port`` (not declared in
+    ``[[config_options]]``). Config options follow in declaration order.
+    Saved values from config.toml override template defaults.
+    """
+    from . import config as config_mod
+
+    saved = config_mod.load_service_config(cfg, svc.name)
+    items: list[_ConfigItem] = []
+    idx = 1
+
+    if svc.default_port is not None:
+        port_saved = cfg.get("ports", {}).get(svc.name)
+        items.append(_ConfigItem(
+            index=idx, label="Port", key="port", type="port",
+            value=port_saved or svc.default_port, option=None,
+        ))
+        idx += 1
+
+    for opt in svc.config_options:
+        default = opt.default
+        if default == "__auto__" and opt.type == "text":
+            import socket
+            default = socket.gethostname()
+        value = saved.get(opt.key, default)
+        if opt.type == "bool" and isinstance(value, str):
+            value = value.lower() in ("true", "yes", "1")
+        items.append(_ConfigItem(
+            index=idx, label=opt.label, key=opt.key, type=opt.type,
+            value=value, option=opt,
+        ))
+        idx += 1
+
+    return items
+
+
+def _display_config_screen(display_name: str, items: list[_ConfigItem]) -> None:
+    """Print the config screen with numbered options and dot-leader alignment."""
+    print()
+    ui.section(f"Configuration for {display_name}")
+    for item in items:
+        if item.type == "bool":
+            display_val = "Yes" if item.value else "No"
+        else:
+            display_val = str(item.value)
+        label = f"{item.index}. {item.label} "
+        dots = "." * max(1, 40 - len(label))
+        print(f"  {label}{dots} {display_val}")
+    print()
+
+
+def _parse_selector(raw: str, count: int) -> list[int] | None:
+    """Parse selector input. Returns sorted unique 0-based indices, or None on error."""
+    if not raw:
+        return None
+    for ch in raw:
+        if not ch.isdigit():
+            ui.warn(f"Invalid input '{raw}' — enter 'a', 'd', or option numbers.")
+            return None
+    indices = sorted(set(int(ch) for ch in raw))
+    invalid = [str(i) for i in indices if i < 1 or i > count]
+    if invalid:
+        ui.warn(f"No option {', '.join(invalid)} — valid range is 1–{count}.")
+        return None
+    return [i - 1 for i in indices]
+
+
+def _prompt_for_item(item: _ConfigItem) -> str | int | bool:
+    """Prompt the user for a new value, dispatching by type."""
+    if item.type == "port":
+        return ui.prompt_port(f"  {item.label}", default=item.value)
+    if item.type == "bool":
+        return ui.prompt_yes_no(f"  {item.label}?", default=item.value)
+    if item.type == "choice" and item.option:
+        return ui.prompt_choice(
+            f"  {item.label}", choices=item.option.choices, default=str(item.value),
+        )
+    return ui.prompt_text(f"  {item.label}", default=str(item.value))
+
+
+def _finalize_config(
+    items: list[_ConfigItem], svc: ServiceTemplate,
+) -> dict:
+    """Convert config items into the return dict for the install flow."""
+    port = None
+    config_values: dict[str, str | int | bool] = {}
+    config_rendered: dict[str, str] = {}
+
+    for item in items:
+        if item.key == "port":
+            port = item.value
+            continue
+        config_values[item.key] = item.value
+        if item.type == "bool" and item.option:
+            config_rendered[item.key] = (
+                item.option.true_value if item.value else item.option.false_value
+            )
+        else:
+            config_rendered[item.key] = str(item.value)
+
+    return {
+        "port": port,
+        "config_values": config_values,
+        "config_rendered": config_rendered,
+    }
+
+
+def _check_port_collisions(
+    items: list[_ConfigItem],
+    svc: ServiceTemplate,
+    cfg: dict,
+    tool_root: Path,
+    *,
+    is_redeploy: bool = False,
+) -> list[_ConfigItem]:
+    """Check all port-type items for collisions. Prompts for alternatives."""
+    if is_redeploy:
+        return items
+
+    from . import config as config_mod
+
+    for item in items:
+        if item.type != "port":
+            continue
+        port = item.value
+        if not detect.port_in_use(port):
+            continue
+        holder = detect.what_uses_port(port)
+        holder_note = f" (held by: {holder})" if holder else ""
+        ui.warn(f"Port {port} is already in use{holder_note}.")
+        while True:
+            new_port = ui.prompt_port(
+                f"Choose an alternative for {item.label}",
+                default=port,
+            )
+            if new_port == port or not detect.port_in_use(new_port):
+                item.value = new_port
+                break
+            ui.warn(f"Port {new_port} is also in use.")
+        if item.key == "port":
+            config_mod.set_port_override(tool_root, cfg, svc.name, item.value)
+
+    return items
+
+
+def _run_config_screen(
+    svc: ServiceTemplate,
+    cfg: dict,
+    tool_root: Path,
+    *,
+    is_redeploy: bool = False,
+) -> dict | None:
+    """Show the config screen, prompt for changes, return resolved values.
+
+    Returns None if the template has no port and no config options.
+    """
+    items = _build_config_items(svc, cfg)
+    if not items:
+        return None
+
+    while True:
+        _display_config_screen(svc.display_name, items)
+        hint = '  [a]ll / [d]efaults / numbers to change (e.g. "2" or "135"): '
+        raw = input(hint).strip().lower()
+
+        if raw in ("", "d"):
+            break
+
+        if raw == "a":
+            selected = list(range(len(items)))
+        else:
+            selected = _parse_selector(raw, len(items))
+            if selected is None:
+                continue
+
+        for idx in selected:
+            items[idx].value = _prompt_for_item(items[idx])
+
+    return _finalize_config(items, svc)
+
+
 # -- Native installer --------------------------------------------------------
 #
 # Native-install templates use an array-of-tables schema — see
@@ -752,6 +1021,7 @@ def _render_backends(backends: list[dict], state: dict, cfg: dict) -> str:
 def _template_ctx(
     cfg: dict, port: int | None, template_vars: dict | None = None,
     *, state: dict | None = None, backends: list[dict] | None = None,
+    config_values: dict[str, str] | None = None,
 ) -> dict:
     """Shared placeholder context for template substitution.
 
@@ -785,6 +1055,9 @@ def _template_ctx(
         if backends and state is not None
         else ""
     )
+    if config_values:
+        for key, rendered in config_values.items():
+            ctx[f"config_{key}"] = rendered
     if template_vars:
         for key, value in template_vars.items():
             if key not in ctx:
@@ -830,12 +1103,15 @@ def _run_native_steps(
     return True
 
 
-def _install_native(svc: ServiceTemplate, port: int | None, cfg: dict) -> bool:
+def _install_native(
+    svc: ServiceTemplate, port: int | None, cfg: dict,
+    *, config_rendered: dict[str, str] | None = None,
+) -> bool:
     steps = svc.native.get("steps", [])
     if not steps:
         ui.error(f"Template for {svc.name} has no native.steps defined.")
         return False
-    ctx = _template_ctx(cfg, port, svc.vars)
+    ctx = _template_ctx(cfg, port, svc.vars, config_values=config_rendered)
     return _run_native_steps(svc.name, steps, ctx, phase="install")
 
 

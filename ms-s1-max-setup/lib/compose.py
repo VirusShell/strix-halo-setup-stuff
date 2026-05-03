@@ -83,6 +83,7 @@ def ensure_docker(tool_root: Path, cfg: dict, state: dict) -> tuple[bool, dict]:
 
 def install_compose_service(
     svc, tool_root: Path, cfg: dict, port: int | None, state: dict,
+    *, config_rendered: dict[str, str] | None = None,
 ) -> tuple[bool, dict]:
     """Write the compose file and bring the stack up.
 
@@ -109,13 +110,23 @@ def install_compose_service(
         return False, state
 
     home = str(Path.home())
-    resolved = body.format(
-        port=port if port is not None else "",
-        compose_dir=str(compose_dir),
-        infra_root=str(compose_dir.parent),  # deprecated
-        home=home,
-        secret_hex=secrets.token_hex(32),
-    )
+    fmt_kwargs = {
+        "port": port if port is not None else "",
+        "compose_dir": str(compose_dir),
+        "infra_root": str(compose_dir.parent),  # deprecated
+        "home": home,
+        "secret_hex": secrets.token_hex(32),
+    }
+    if config_rendered:
+        for key, val in config_rendered.items():
+            fmt_kwargs[f"config_{key}"] = val
+    try:
+        resolved = body.format(**fmt_kwargs)
+    except KeyError as exc:
+        ui.error(
+            f"Template '{svc.name}' references undefined placeholder: {exc}"
+        )
+        return False, state
     compose_path = target_dir / filename
 
     for pre_dir in dc.get("pre_create_dirs", []):

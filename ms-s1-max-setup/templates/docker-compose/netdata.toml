@@ -5,6 +5,12 @@ description = "Real-time system and service monitoring with web dashboard"
 install_method = "docker-compose"
 detect_container = "netdata"
 
+[[config_options]]
+key = "hostname"
+label = "Display hostname"
+type = "text"
+default = "__auto__"
+
 post_install_notes = """
 Open: http://localhost:19999/
 
@@ -28,7 +34,7 @@ services:
   netdata:
     image: netdata/netdata:latest
     container_name: netdata
-    hostname: ms-s1-max
+    hostname: {config_hostname}
     restart: unless-stopped
     pid: host
     network_mode: host

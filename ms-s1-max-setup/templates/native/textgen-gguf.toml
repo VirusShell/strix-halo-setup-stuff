@@ -4,10 +4,16 @@ category = "AI/ML"
 description = "LLM inference UI with OpenAI-compatible API"
 install_method = "native"
 default_port = 7860
-required_ports = [7860, 5000]
+required_ports = [7860]
 variant_of = "textgen"
 variant_label = "GGUF-only (Vulkan)"
 variant_description = "Portable Vulkan build — GGUF models only, no ROCm needed"
+
+[[config_options]]
+key = "api_port"
+label = "API port"
+type = "port"
+default = 5000
 
 post_install_notes = """
 First launch:
@@ -17,7 +23,7 @@ Web UI:
   http://localhost:{port}
 
 OpenAI-compatible API:
-  http://localhost:{api_port}/v1
+  http://localhost:{config_api_port}/v1
 
 Models:
   Place GGUF files in {textgen_root}/textgen/user_data/models/
@@ -38,7 +44,6 @@ textgen_version = "4.6.2"
 release_archive = "textgen-portable-{textgen_version}-linux-vulkan.tar.gz"
 release_url = "https://github.com/oobabooga/textgen/releases/download/v{textgen_version}/{release_archive}"
 extracted_dir = "textgen-portable-{textgen_version}-linux-vulkan"
-api_port = "5000"
 
 # -- Install steps -------------------------------------------------------------
 
@@ -77,7 +82,7 @@ write_file = "{textgen_root}/textgen/user_data/CMD_FLAGS.txt"
 content = """--no-mmap
 --api
 --listen --listen-port {port}
---api-port {api_port}"""
+--api-port {config_api_port}"""
 
 # 8. Write launcher (Vulkan needs no ROCm env vars)
 [[native.steps]]
