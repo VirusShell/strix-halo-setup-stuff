@@ -6,33 +6,46 @@ install_method = "docker-compose"
 default_port = 3000
 detect_container = "open-webui"
 
+[[config_options]]
+key = "signup"
+label = "Enable signup"
+type = "bool"
+default = false
+
+[[config_options]]
+key = "default_role"
+label = "Default user role"
+type = "choice"
+default = "pending"
+choices = ["pending", "user", "admin"]
+
+[[config_options]]
+key = "autocomplete"
+label = "Autocomplete generation"
+type = "bool"
+default = false
+
+[[config_options]]
+key = "rag_engine"
+label = "RAG embedding engine"
+type = "choice"
+default = "ollama"
+choices = ["ollama", "openai"]
+
 post_install_notes = """
 Open: http://localhost:{port}/
 
-First visit creates an admin account — choose a strong password.
+First visit creates an admin account.
 
-Connecting to LLM backends (Admin Settings -> Connections):
-  Lemonade Server:  http://host.docker.internal:13305/api/v1
-  textgen API:      http://host.docker.internal:5000/v1
-  Ollama:           http://host.docker.internal:11434
+{backend_connections}
 
-Embeddings are offloaded to Ollama by default (RAG_EMBEDDING_ENGINE=ollama).
-If Ollama is not available, Open WebUI falls back to local SentenceTransformers
-(adds ~500 MB RAM per worker). To use a different engine, set
-RAG_EMBEDDING_ENGINE in the compose file.
+Embeddings: uses Ollama (RAG_EMBEDDING_ENGINE=ollama). If Ollama is
+unavailable, falls back to local SentenceTransformers (~500 MB RAM).
 
-Data volume: open-webui (Docker named volume at /app/backend/data)
-  Contains: SQLite database, uploads, vector DB, config.
+Data: open-webui Docker volume at /app/backend/data (SQLite, uploads,
+vector DB, config).
 
-Secret key: WEBUI_SECRET_KEY is auto-generated on first boot and stored
-  in the database. If you recreate the container AND lose the volume,
-  all sessions are invalidated. To make it portable, generate one:
-    openssl rand -hex 32
-  and set it in the compose file.
-
-Version pinning: The template uses :main (rolling). To pin to a specific
-  version for stability, edit the compose file:
-    image: ghcr.io/open-webui/open-webui:v0.9.2
+Secret key: auto-generated in the compose file (WEBUI_SECRET_KEY).
 """
 
 [docker_compose]
@@ -46,13 +59,13 @@ services:
     ports:
       - "{port}:8080"
     environment:
-      - WEBUI_SECRET_KEY=
+      - WEBUI_SECRET_KEY={secret_hex}
       - WEBUI_AUTH=True
-      - DEFAULT_USER_ROLE=pending
-      - ENABLE_SIGNUP=False
-      - RAG_EMBEDDING_ENGINE=ollama
+      - DEFAULT_USER_ROLE={config_default_role}
+      - ENABLE_SIGNUP={config_signup}
+      - RAG_EMBEDDING_ENGINE={config_rag_engine}
       - OLLAMA_BASE_URL=http://host.docker.internal:11434
-      - ENABLE_AUTOCOMPLETE_GENERATION=False
+      - ENABLE_AUTOCOMPLETE_GENERATION={config_autocomplete}
     volumes:
       - open-webui:/app/backend/data
     extra_hosts:
@@ -61,3 +74,22 @@ services:
 volumes:
   open-webui:
 '''
+
+[[backends]]
+service = "lemonade"
+label = "Lemonade Server"
+url = "http://host.docker.internal:{port}/api/v1"
+default_port = 13305
+
+[[backends]]
+service = "textgen-gguf"
+alt_service = "textgen-full"
+label = "TextGen API"
+url = "http://host.docker.internal:{port}/v1"
+default_port = 5000
+
+[[backends]]
+service = "_external"
+label = "Ollama"
+url = "http://host.docker.internal:11434"
+note = "not managed by this tool"

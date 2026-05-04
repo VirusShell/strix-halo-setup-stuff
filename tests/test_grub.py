@@ -13,13 +13,14 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent / "ms-s1-max-setup"
 sys.path.insert(0, str(ROOT))
 
 from lib.host import (  # noqa: E402
     TARGET_TTM_PAGES_LIMIT_MIN,
     audit_iommu_params,
     extract_cmdline_default,
+    kernel_params_applied,
     merge_kernel_params,
     parse_cmdline_tokens,
     rewrite_grub_text,
@@ -345,6 +346,51 @@ class IommuAuditTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].token, "amd_iommu=off")
         self.assertEqual(findings[0].severity, "critical")
+
+
+# -- kernel_params_applied ----------------------------------------------------
+
+
+class KernelParamsAppliedTests(unittest.TestCase):
+
+    def _with_cmdline(self, text: str) -> bool:
+        """Run kernel_params_applied with a fake /proc/cmdline."""
+        import lib.host as host_mod
+        import tempfile, os
+        fd, path = tempfile.mkstemp()
+        try:
+            os.write(fd, text.encode())
+            os.close(fd)
+            original = host_mod.PROC_CMDLINE
+            host_mod.PROC_CMDLINE = Path(path)
+            try:
+                return kernel_params_applied()
+            finally:
+                host_mod.PROC_CMDLINE = original
+        finally:
+            os.unlink(path)
+
+    def test_param_present_at_minimum(self):
+        self.assertTrue(self._with_cmdline(
+            f"BOOT_IMAGE=/vmlinuz quiet splash ttm.pages_limit={TARGET_TTM_PAGES_LIMIT_MIN}"
+        ))
+
+    def test_param_present_above_minimum(self):
+        self.assertTrue(self._with_cmdline(
+            f"quiet ttm.pages_limit={TARGET_TTM_PAGES_LIMIT_MIN * 2}"
+        ))
+
+    def test_param_below_minimum(self):
+        self.assertFalse(self._with_cmdline("quiet ttm.pages_limit=1024"))
+
+    def test_param_absent(self):
+        self.assertFalse(self._with_cmdline("quiet splash"))
+
+    def test_empty_cmdline(self):
+        self.assertFalse(self._with_cmdline(""))
+
+    def test_param_invalid_value(self):
+        self.assertFalse(self._with_cmdline("ttm.pages_limit=notanumber"))
 
 
 if __name__ == "__main__":  # pragma: no cover

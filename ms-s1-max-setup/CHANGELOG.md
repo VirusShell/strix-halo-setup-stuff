@@ -11,6 +11,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
 
+## [0.14.0] — 2026-05-03
+
+### Added
+- **Interactive config screen for service templates.** Templates can now
+  declare `[[config_options]]` entries with four types: `text`, `bool`,
+  `choice`, and `port`. Before install, a numbered config screen shows
+  port as item #1 (synthesized from `default_port`) followed by declared
+  options. Users enter `d`/Enter (accept defaults), `a` (prompt all), or
+  concatenated digits (e.g. `"135"`) to change specific items. Values
+  persist in `config.toml` under `[service_config.<name>]` and flow into
+  compose body and native steps via `{config_<key>}` placeholders. On
+  redeploy, saved values become the new defaults.
+- **`ConfigOption` dataclass** in `services.py`: `key`, `label`, `type`,
+  `default`, `choices` (for choice type), `true_value`/`false_value`
+  (for bool rendering in Docker env vars).
+- **`_ConfigItem` dataclass** (internal): unified display model for the
+  config screen, combining the synthesized port entry with declared config
+  options.
+- **Config screen functions** in `services.py`:
+  `_parse_config_option()`, `_build_config_items()`,
+  `_display_config_screen()`, `_parse_selector()`, `_prompt_for_item()`,
+  `_finalize_config()`, `_check_port_collisions()`,
+  `_run_config_screen()`.
+- **`save_service_config()` and `load_service_config()`** in `config.py`
+  — persist and retrieve config option values under
+  `[service_config.<name>]` in `config.toml`.
+- **`[service_config]` in default_config()** — new top-level config
+  table for per-service config option values.
+- **TOML writer subtable support.** `_write_toml()` now handles one
+  level of sub-tables (e.g. `[service_config.open-webui]`). Raises
+  `ValueError` if nesting exceeds two levels.
+- **`_deep_merge()` dict-of-dicts support.** Correctly merges
+  `service_config` sub-tables without flattening or overwriting sibling
+  entries.
+- **`config_rendered` parameter** on `install_compose_service()` and
+  `_install_native()` — carries rendered config values into the compose
+  body and native step substitution context.
+- **`{config_<key>}` placeholders** in compose body and native step
+  templates — resolved from user-configured values.
+- **`__auto__` sentinel** for config option defaults — triggers
+  `socket.gethostname()` for text-type options (used by Netdata hostname).
+- **Bool rendering flexibility** — `true_value`/`false_value` on
+  `ConfigOption` lets template authors control Docker env var format
+  (e.g. `True`/`False` vs `true`/`false` vs `yes`/`no`).
+- **47 unit tests** in `tests/test_config_system.py` covering
+  `_parse_config_option` validation, `_parse_selector` input parsing,
+  `_build_config_items` (port synthesis, saved values, bool coercion,
+  `__auto__`), `_finalize_config` (port extraction, bool rendering),
+  `_write_toml` subtable roundtrip, `_deep_merge` dict-of-dicts,
+  persistence round-trip, and template load validation.
+
+### Changed
+- **Open WebUI template** gained 4 config options: `signup` (bool),
+  `default_role` (choice: pending/user/admin), `autocomplete` (bool),
+  `rag_engine` (choice: ollama/openai). Compose body updated with
+  `{config_*}` placeholders.
+- **n8n template** gained 3 config options: `protocol` (choice:
+  http/https), `hostname` (text, default localhost), `timezone` (text,
+  default UTC). Post-install notes show configured values.
+- **Traefik template** gained 2 config options: `http_port` (port,
+  default 80), `https_port` (port, default 443). Removed from
+  `required_ports` — collision detection now handled by the config
+  screen with prompts for alternatives instead of hard-failing.
+- **Netdata template** gained 1 config option: `hostname` (text,
+  default `__auto__`). Compose body updated.
+- **TextGen templates** (full and gguf) gained 1 config option:
+  `api_port` (port, default 5000). Removed `api_port` from `[vars]`
+  and `required_ports`. References updated from `{api_port}` to
+  `{config_api_port}`.
+- **`install_service()`** now runs `_run_config_screen()` instead of
+  `_resolve_port()`, and calls `save_service_config()` after successful
+  install.
+- **`_template_ctx()`** signature gained `config_values` keyword
+  parameter — merges config values with `config_` prefix into the
+  substitution context.
+- **Log line moved to menu subheader** — `ui.info(f"Logging to ...")`
+  replaced with inline text in the menu subheader string so it survives
+  `clear_screen()`.
+
+### Tests
+- 96 tests total (49 GRUB + 47 config system), all pass.
+
+## [0.13.1] — 2026-05-02
+
+### Added
+- **Template variant grouping** — templates can declare `variant_of`,
+  `variant_label`, and `variant_description` to appear as a single menu
+  entry with a sub-choice prompt. Eliminates duplicate entries for
+  services that offer multiple install modes (e.g., TextGen Full vs GGUF).
+- `services.select_service()` — resolves a menu key to a template,
+  presenting a variant sub-menu when the key maps to a variant group.
+
+### Changed
+- **TextGen templates** now use the variant system: one "TextGen" menu
+  entry with a "Choose variant" sub-menu (Full ROCm vs GGUF-only Vulkan)
+  instead of two separate entries.
+- `setup.py` uses `select_service()` instead of `by_index()` for service
+  selection.
+
 ## [0.13.0] — 2026-05-02
 
 ### Added

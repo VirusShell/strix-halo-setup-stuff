@@ -1,6 +1,6 @@
 # Codebase Map — ms-s1-max-setup
 
-Last updated: 2026-04-28 | Tool version: 0.12.0
+Last updated: 2026-05-03 | Tool version: 0.14.0
 
 ## Project Overview
 
@@ -59,6 +59,7 @@ MS-S1_MAX/                              # Workspace root
     │   │   ├── portainer.toml
     │   │   ├── traefik.toml
     │   │   ├── n8n.toml
+    │   │   ├── open-webui.toml
     │   │   ├── anythingllm.toml
     │   │   └── netdata.toml
     │   ├── native/                     # Native-installed services
@@ -68,10 +69,13 @@ MS-S1_MAX/                              # Workspace root
     │   │   ├── lemonade.toml
     │   │   ├── fastflowlm.toml
     │   │   ├── comfyui.toml
+    │   │   ├── textgen-full.toml       # TextGen variant group
+    │   │   ├── textgen-gguf.toml       # TextGen variant group
     │   │   └── distrobox.toml
     │   └── distrobox/                  # Distrobox container services (empty)
     ├── tests/
-    │   └── test_grub.py                # Unit tests for GRUB merge logic
+    │   ├── test_grub.py                # Unit tests for GRUB merge logic
+    │   └── test_config_system.py       # Unit tests for interactive config system
     ├── docs/
     │   └── fastflowlm.md
     ├── backups/                         # [runtime] Auto-created before file overwrites
@@ -93,10 +97,11 @@ MS-S1_MAX/                              # Workspace root
 
 ### `lib/config.py` — Configuration Persistence
 
-- **Version**: `TOOL_VERSION = "0.10.0"`
+- **Version**: `TOOL_VERSION = "0.14.0"`
 - **Files**: `config.toml` (user prefs) + `state.toml` (activity log), both inside tool directory
 - **Read**: `load_or_init()` → `(config, state, first_run)`. Deep-merges with defaults. Runs `_migrate_infra_root()` on load and auto-saves if migration occurred.
-- **Write**: Custom TOML emitter (stdlib has no writer). Flat tables only.
+- **Write**: Custom TOML emitter (stdlib has no writer). Supports one level of sub-tables (e.g., `[service_config.open-webui]`). Raises `ValueError` if nesting exceeds two levels.
+- **Merge**: `_deep_merge(base, override)` — supports flat tables and dict-of-dicts (for `service_config` sub-tables)
 - **Migration**: `_migrate_infra_root()` — one-time conversion of `host.infra_root` → `paths.compose_dir`. Returns bool; `load_or_init()` saves if True.
 - **State mutations** (each saves to disk immediately):
   - `mark_installed(tool_root, state, service_name)` → `state["installed"][name] = iso_date`
@@ -104,18 +109,24 @@ MS-S1_MAX/                              # Workspace root
   - `mark_host_done(tool_root, state, step)` → `state["host"][step] = iso_date`
   - `set_reboot_pending(tool_root, state, bool)`
   - `set_port_override(tool_root, cfg, service_name, port)`
+  - `save_service_config(tool_root, cfg, service_name, values)` → persists config option values under `[service_config.<name>]`
+  - `load_service_config(cfg, service_name)` → loads saved values, returns `{}` if none
   - `reset_state(tool_root)` → deletes state.toml
 
 **config.toml shape:**
 ```toml
 [tool]
-version = "0.10.0"
+version = "0.14.0"
 [host]
 group = "ai-stack"             # shared group for non-home dirs
 [paths]
 compose_dir = "~/ai-stack/core"  # docker-compose files live here
 models_dir = ""                  # optional; validated not under /home/
 [ports]                        # per-service port overrides
+[service_config]               # per-service config option values
+[service_config.open-webui]    # example: values from interactive config screen
+signup = true
+default_role = "user"
 [logging]
 enabled = true
 verbose = false
@@ -134,32 +145,44 @@ kernel_params = "2026-04-20"
 ### `lib/services.py` — Template Loader + Install Dispatch
 
 **Key types:**
-- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `required_ports` (list[int]), `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `source_path`, `menu_index`
+- `ServiceTemplate` dataclass — parsed from TOML. Fields: `name`, `display_name`, `category`, `description`, `install_method`, `default_port`, `required_ports` (list[int]), `detect_*` (4 probe fields), `docker_compose` dict, `native` dict, `distrobox` dict, `vars` dict, `backends` list[dict], `config_options` list[ConfigOption], `source_path`, `menu_index`, `variant_of`, `variant_label`, `variant_description`
+- `ConfigOption` dataclass — `key`, `label`, `type` (text|bool|choice|port), `default`, `choices` (for choice type), `true_value`/`false_value` (for bool rendering)
+- `_ConfigItem` dataclass — internal: `index`, `label`, `key`, `type`, `value`, `option` (ConfigOption|None). Used by the config screen; port is synthesized as item #1.
 - `DetectedStatus` dataclass — `is_installed`, `tracked`, `badge`, `detail`
 
 **Key functions:**
 - `load_all(templates_dir)` → list of `ServiceTemplate`, sorted by (category, display_name)
 - `detect_status(svc, state)` → combines state.toml tracking + live probes
+- `select_service(templates, key, state)` → resolves menu key to a template; shows variant sub-menu when key maps to a variant group (multiple templates sharing `variant_of`)
 - `install_service(svc, tool_root, cfg, state, *, templates=None)` → the main install/manage flow:
-  - **Path A** (not installed): Resolve port → confirm → dispatch → mark installed
+  - **Path A** (not installed): Config screen → confirm → dispatch → save config → mark installed
   - **Path B** (tracked): Action menu — update / redeploy / uninstall / back
   - **Path C** (untracked): Adopt prompt — `mark_installed()` to start tracking
 - `update_service(svc, tool_root, cfg, state, *, skip_apt_update=False)` → dispatch by method: compose→pull+up, native→custom steps or apt upgrade, distrobox→distrobox upgrade
 - `uninstall_service(svc, tool_root, cfg, state, *, templates=None)` → dispatch by method with Docker dependency guard. Calls `unmark_installed()` on success.
-- `_template_ctx(cfg, port, vars)` → substitution context: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
+- `_parse_config_option(raw, template_path)` → validates and returns `ConfigOption` from TOML dict
+- `_build_config_items(svc, cfg)` → builds ordered `_ConfigItem` list; port synthesized as #1, config options follow. Loads saved values from `config.toml`, resolves `__auto__` sentinel
+- `_display_config_screen(display_name, items)` → renders numbered config list with dot-leader alignment
+- `_parse_selector(raw, count)` → validates concatenated digit input (e.g., "135"), returns sorted 0-based indices or None
+- `_prompt_for_item(item)` → type-dispatched prompt (port/bool/choice/text)
+- `_finalize_config(items, svc)` → converts items to `{"port", "config_values", "config_rendered"}` dict; renders bools via `true_value`/`false_value`
+- `_check_port_collisions(items, svc, cfg, tool_root, *, is_redeploy)` → checks all port-type items for conflicts, prompts for alternatives
+- `_run_config_screen(svc, cfg, tool_root, *, is_redeploy)` → full interactive loop: display → selector input → prompt selected → re-display → accept
+- `_render_backends(backends, state, cfg)` → builds the backend connection listing with `[installed]`/`[not installed]` markers and dynamic port resolution (`cfg["ports"]` override → `default_port` fallback)
+- `_template_ctx(cfg, port, vars, *, state, backends, config_values)` → substitution context: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, `{backend_connections}`, `{config_*}` (from config_values), plus template `[vars]`. Var values are resolved against prior context, enabling chained vars (e.g., `venv_pip = "{comfyui_root}/..."`)
 - `_run_native_steps(svc_name, steps, ctx, *, phase)` → shared step runner for install, update, and uninstall phases. Supports `requires_var` modifier — skips step when named variable is empty/falsy.
-- `_install_native()` → builds context, delegates to `_run_native_steps()`
+- `_install_native(svc, port, cfg, *, config_rendered)` → builds context with config values, delegates to `_run_native_steps()`
 - `_install_distrobox()` → ensures prereqs (auto-installs distrobox+podman), pre-creates volume host dirs, runs `distrobox create`
 
 ### `lib/compose.py` — Docker Compose Installer
 
 - `ensure_docker(tool_root, cfg, state)` — ensures Docker is available; auto-adds user to docker, render, video groups with combined logout warning.
 - `_resolve_compose_dir(cfg)` — reads `paths.compose_dir` from config (default `~/ai-stack/core`).
-- `install_compose_service(svc, tool_root, cfg, port, state)`:
+- `install_compose_service(svc, tool_root, cfg, port, state, *, config_rendered=None)`:
   1. Resolve `compose_dir` from `[paths]` config
   2. Create `{compose_dir}/{svc.name}/`
   3. Create `pre_create_dirs` host directories (if template declares them)
-  4. Format compose body with `{port}`, `{compose_dir}`, `{home}`, `{infra_root}` (deprecated)
+  4. Format compose body with `{port}`, `{compose_dir}`, `{home}`, `{infra_root}` (deprecated), `{secret_hex}`, `{config_*}` (from config_rendered). Missing placeholder → clear error with template and key name.
   5. Backup existing file, write new one
   6. `docker compose pull` + `docker compose up -d`
 - `update_compose_service(svc, tool_root, cfg)` — locates existing compose file, runs `docker compose pull` + `up -d`. Errors if compose file missing (needs redeploy).
@@ -240,6 +263,58 @@ Each service is a `.toml` file. Required fields: `name`, `display_name`, `catego
 - `required_ports = [80, 443]` — ports that must be free before install (checked in `install_service()`, skipped during redeploy)
 - `[docker_compose] pre_create_dirs = ["{home}/ai-stack/foo/bar"]` — host directories created before compose up
 
+**Interactive config options (`[[config_options]]`, optional):**
+
+Declares configurable settings shown in an interactive config screen before install. Port is always synthesized as item #1 from `default_port` — do NOT declare it as a config option.
+
+```toml
+[[config_options]]
+key = "hostname"            # unique key; becomes {config_hostname} placeholder
+label = "Hostname"          # display label in config screen
+type = "text"               # text | bool | choice | port
+default = "localhost"       # default value; "__auto__" triggers socket.gethostname()
+
+[[config_options]]
+key = "signup"
+label = "Allow signups"
+type = "bool"
+default = true
+true_value = "true"         # rendered value when True (for Docker env vars)
+false_value = "false"       # rendered value when False
+
+[[config_options]]
+key = "role"
+label = "Default role"
+type = "choice"
+default = "user"
+choices = ["pending", "user", "admin"]
+```
+
+Config screen UX: numbered list → user enters `d`/Enter (defaults), `a` (all), or concatenated digits (e.g., "135") → prompts selected items → re-displays with updated values. Values saved to `[service_config.<name>]` in config.toml. On redeploy, saved values become defaults.
+
+**Variant grouping fields (optional):**
+- `variant_of = "textgen"` — group key; templates sharing this value appear as one menu entry
+- `variant_label = "Full (ROCm)"` — label shown in the variant sub-menu
+- `variant_description = "..."` — description shown in the variant sub-menu
+
+When a user selects a variant group, `select_service()` presents a sub-menu listing each variant with its label, description, and install status.
+
+**Backend connections (`[[backends]]`, optional):**
+
+Declares LLM backends that this service can connect to. Rendered as `{backend_connections}` in post_install_notes with install-status markers.
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `service` | yes | Template `name` to check in state, or `_external` for unmanaged services |
+| `label` | yes | Display name in the listing |
+| `url` | yes | Connection URL; may contain `{port}` for dynamic resolution |
+| `default_port` | no | Fallback port when `{port}` is in URL and no config override exists |
+| `alt_service` | no | Alternative service name to check (for variant groups, e.g., `textgen-full`) |
+| `note` | no | Marker text for `_external` services (e.g., "not managed by this tool") |
+
+**Compose body placeholders:**
+- `{port}`, `{home}`, `{compose_dir}`, `{infra_root}` (deprecated), `{secret_hex}` (generates 64-char random hex string via `secrets.token_hex(32)`), `{config_<key>}` (from `[[config_options]]` — e.g., `{config_hostname}`, `{config_signup}`)
+
 **Native step types:**
 ```toml
 [[native.steps]]
@@ -285,14 +360,18 @@ Accessed via `svc.native.get("uninstall", {})`. Also used by `update_service()` 
 ### Service Install / Manage Flow
 ```
 User selects service number in Services menu
-  → services_mod.by_index(templates, choice)
+  → services_mod.select_service(templates, choice, state)
+    → single template: returns it directly
+    → variant group: shows sub-menu, user picks variant, returns chosen template
   → services_mod.install_service(svc, tool_root, cfg, state, templates=templates)
     → detect_status(svc, state) — check state.toml + live probes
     → Path A (not installed):
-        → _resolve_port() — config override > default > prompt on collision
+        → _run_config_screen() — numbered config list, selector input, prompts
+        → _check_port_collisions() — all port-type items
         → prompt_yes_no("Install?")
-        → dispatch: compose | native | distrobox installer
-        → show post_install_notes
+        → dispatch: compose | native | distrobox installer (with config_rendered)
+        → save_service_config() — persist values to config.toml
+        → show post_install_notes (with {config_*} placeholders resolved)
         → config_mod.mark_installed()
     → Path B (installed + tracked):
         → prompt_choice: update / redeploy / uninstall / back
@@ -333,7 +412,7 @@ detect_status() combines both:
   neither            → "not installed"
 ```
 
-## Services Catalog (14 templates)
+## Services Catalog (15 templates)
 
 | Service | Method | Category | Detect By |
 |---------|--------|----------|-----------|
@@ -344,8 +423,9 @@ detect_status() combines both:
 | Lemonade Server | native | AI/ML | systemd: lemonade-server.service |
 | FastFlowLM | native | AI/ML | cmd: flm |
 | ComfyUI | native | AI/Creative | state tracking only |
-| TextGen (GGUF) | native | AI/ML | state tracking only |
-| TextGen (Full) | native | AI/ML | state tracking only |
+| TextGen (variant group) | native | AI/ML | state tracking only |
+|   → textgen-gguf | | | GGUF-only (Vulkan) |
+|   → textgen-full | | | Full (ROCm) — Transformers, training, llama.cpp |
 | Portainer | docker-compose | Infrastructure | container: portainer |
 | Traefik | docker-compose | Networking | container: traefik |
 | n8n | docker-compose | Automation | container: n8n |
@@ -356,8 +436,8 @@ detect_status() combines both:
 ## Tests
 
 - `tests/test_grub.py` — unit tests for the GRUB merge logic (`merge_kernel_params`, `parse_cmdline_tokens`, `audit_iommu_params`, `extract_cmdline_default`, `rewrite_grub_text`)
-- Run: `python -m pytest ms-s1-max-setup/tests/`
-- No other automated tests — the rest is UI/orchestration + shell commands
+- `tests/test_config_system.py` — unit tests for the interactive config system: `_parse_config_option`, `_parse_selector`, `_build_config_items`, `_finalize_config`, `_write_toml` subtable support, `_deep_merge` dict-of-dicts, persistence round-trip, template load validation
+- Run: `python -m pytest tests/` (from project root)
 
 ## Conventions
 
@@ -367,4 +447,4 @@ detect_status() combines both:
 - **State mutations save immediately** to disk
 - **Backups** stored under `<tool_root>/backups/` before any file overwrite
 - **ANSI colors** auto-disabled off-TTY via `ui.configure_colors()`
-- **Template substitution** uses Python str.format() — keys: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, plus `[vars]`
+- **Template substitution** uses Python str.format() — post_install_notes keys: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, `{backend_connections}`, `{config_<key>}`, plus `[vars]`. Compose body keys: `{port}`, `{home}`, `{compose_dir}`, `{infra_root}` (deprecated), `{secret_hex}`, `{config_<key>}`.

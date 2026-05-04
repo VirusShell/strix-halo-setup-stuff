@@ -9,17 +9,13 @@ detect_container = "anythingllm"
 post_install_notes = """
 Open: http://localhost:{port}/
 
-On first load you'll configure the LLM provider (point it at your
-Lemonade Server on 13305 if you installed it), embedding model, and vector
-store.
+On first load you'll configure the LLM provider, embedding model, and
+vector store.
+
+{backend_connections}
 
 Documents: upload via the web UI (drag-and-drop in the workspace).
 Outputs:   ~/ai-stack/anythingllm/outputs/
-
-If you plan to pair AnythingLLM with Lemonade Server, set the OpenAI-
-compatible endpoint to:
-  http://host.docker.internal:13305/api/v1
-(or the tailnet IP of the host, depending on your network setup).
 """
 
 [docker_compose]
@@ -49,3 +45,22 @@ volumes:
   anythingllm_storage:
   anythingllm_hotdir:
 '''
+
+[[backends]]
+service = "lemonade"
+label = "Lemonade Server"
+url = "http://host.docker.internal:{port}/api/v1"
+default_port = 13305
+
+[[backends]]
+service = "textgen-gguf"
+alt_service = "textgen-full"
+label = "TextGen API"
+url = "http://host.docker.internal:{port}/v1"
+default_port = 5000
+
+[[backends]]
+service = "_external"
+label = "Ollama"
+url = "http://host.docker.internal:11434"
+note = "not managed by this tool"

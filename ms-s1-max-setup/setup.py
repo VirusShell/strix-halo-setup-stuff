@@ -110,7 +110,7 @@ def run_services_menu(tool_root, cfg, state):
         if choice == "u":
             state = _run_bulk_update(tool_root, cfg, state, templates)
             continue
-        svc = services_mod.by_index(templates, choice)
+        svc = services_mod.select_service(templates, choice, state)
         if svc is None:
             ui.warn(f"Unknown selection: {choice}")
             continue
@@ -373,16 +373,10 @@ def main_menu(tool_root: Path) -> int:
         verbose=log_cfg.get("verbose", False),
         keep_last=log_cfg.get("keep_last", 10),
     )
-    if log_path:
-        ui.info(f"Logging to {log_path}")
+    if state.get("reboot_pending") and host_mod.kernel_params_applied():
+        state = config_mod.set_reboot_pending(tool_root, state, False)
 
     while True:
-        if state.get("reboot_pending"):
-            ui.warn(
-                "Pending reboot — kernel parameter changes from a previous run "
-                "haven't taken effect yet."
-            )
-            print()
         items = [
             ("1", "Host", "Kernel params, directories, groups", None),
             ("2", "Services", "Install and configure individual tools", None),
@@ -392,6 +386,13 @@ def main_menu(tool_root: Path) -> int:
         ]
         header = f"MS-S1 MAX Setup Tool · v{__version__}"
         subheader = detect.brief_environment_line(cfg)
+        if log_path:
+            subheader += f"  |  Log: {log_path.name}"
+        if state.get("reboot_pending"):
+            subheader += (
+                "\n\n  ⚠ Pending reboot — kernel parameter changes "
+                "from a previous run haven't taken effect yet."
+            )
         choice = ui.render_menu(header, items, subheader=subheader)
         if choice == "q":
             return 0

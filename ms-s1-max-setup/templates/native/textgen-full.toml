@@ -1,11 +1,19 @@
 name = "textgen-full"
-display_name = "TextGen (Full)"
+display_name = "TextGen"
 category = "AI/ML"
-description = "LLM inference UI — full install with Transformers, training, and llama.cpp (ROCm)"
+description = "LLM inference UI with OpenAI-compatible API"
 install_method = "native"
 default_port = 7860
-required_ports = [7860, 5000]
-menu_index = 21
+required_ports = [7860]
+variant_of = "textgen"
+variant_label = "Full (ROCm)"
+variant_description = "Transformers, training, and llama.cpp"
+
+[[config_options]]
+key = "api_port"
+label = "API port"
+type = "port"
+default = 5000
 
 post_install_notes = """
 First launch (runs the one-click installer — select AMD when prompted):
@@ -18,7 +26,7 @@ Web UI:
   http://localhost:{port}
 
 OpenAI-compatible API:
-  http://localhost:{api_port}/v1
+  http://localhost:{config_api_port}/v1
 
 Models:
   GGUF files go in {textgen_root}/textgen/user_data/models/
@@ -40,7 +48,6 @@ Directory layout:
 [vars]
 textgen_root = "{home}/ai-stack/textgen"
 textgen_repo = "https://github.com/oobabooga/textgen.git"
-api_port = "5000"
 
 # -- Install steps -------------------------------------------------------------
 
@@ -59,7 +66,7 @@ write_file = "{textgen_root}/textgen/user_data/CMD_FLAGS.txt"
 content = """--no-mmap
 --api
 --listen --listen-port {port}
---api-port {api_port}"""
+--api-port {config_api_port}"""
 
 # 4. Symlink models_dir into textgen if configured
 [[native.steps]]

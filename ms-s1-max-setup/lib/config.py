@@ -30,11 +30,13 @@ __all__ = [
     "mark_host_done",
     "set_reboot_pending",
     "set_port_override",
+    "save_service_config",
+    "load_service_config",
     "reset_state",
 ]
 
 
-TOOL_VERSION = "0.13.0"
+TOOL_VERSION = "0.14.0"
 
 CONFIG_FILENAME = "config.toml"
 STATE_FILENAME = "state.toml"
@@ -54,6 +56,7 @@ def default_config() -> dict:
             "models_dir": "",
         },
         "ports": {},
+        "service_config": {},
         "logging": {
             "enabled": True,
             "verbose": False,
@@ -196,6 +199,20 @@ def set_port_override(tool_root: Path, cfg: dict, service_name: str, port: int) 
     return cfg
 
 
+def save_service_config(
+    tool_root: Path, cfg: dict, service_name: str, values: dict,
+) -> dict:
+    """Save config option values under ``[service_config.<service_name>]``."""
+    cfg.setdefault("service_config", {})[service_name] = dict(values)
+    save_config(tool_root, cfg)
+    return cfg
+
+
+def load_service_config(cfg: dict, service_name: str) -> dict:
+    """Load saved config values for a service. Returns ``{}`` if none saved."""
+    return dict(cfg.get("service_config", {}).get(service_name, {}))
+
+
 def reset_state(tool_root: Path) -> bool:
     """Delete ``state.toml`` if present. Returns ``True`` when removed."""
     path = Path(tool_root) / STATE_FILENAME
@@ -215,30 +232,54 @@ def reset_state(tool_root: Path) -> bool:
 
 
 def _write_toml(path: Path, data: dict, *, header: str = "") -> None:
-    """Emit ``data`` as TOML and write to ``path`` atomically-ish."""
+    """Emit ``data`` as TOML and write to ``path`` atomically-ish.
+
+    Supports one level of sub-tables (e.g. ``[service_config.open-webui]``).
+    Raises ``ValueError`` if nesting exceeds two levels.
+    """
     out_lines: list[str] = []
     if header:
         out_lines.append(header.rstrip() + "\n")
 
-    # Top-level scalars first (no table header).
     top_scalars = {k: v for k, v in data.items() if not isinstance(v, dict)}
     if top_scalars:
         for k, v in top_scalars.items():
             out_lines.append(f"{_toml_key(k)} = {_toml_scalar(v)}")
         out_lines.append("")
 
-    # Then tables.
     for table_name, table in data.items():
         if not isinstance(table, dict):
             continue
-        out_lines.append(f"[{_toml_key(table_name)}]")
-        for k, v in table.items():
-            if isinstance(v, dict):
-                raise ValueError(
-                    f"Nested table [{table_name}.{k}] not supported by writer."
-                )
-            out_lines.append(f"{_toml_key(k)} = {_toml_scalar(v)}")
-        out_lines.append("")
+
+        has_subtables = any(isinstance(v, dict) for v in table.values())
+
+        if not has_subtables:
+            out_lines.append(f"[{_toml_key(table_name)}]")
+            for k, v in table.items():
+                out_lines.append(f"{_toml_key(k)} = {_toml_scalar(v)}")
+            out_lines.append("")
+            continue
+
+        scalars = {k: v for k, v in table.items() if not isinstance(v, dict)}
+        if scalars:
+            out_lines.append(f"[{_toml_key(table_name)}]")
+            for k, v in scalars.items():
+                out_lines.append(f"{_toml_key(k)} = {_toml_scalar(v)}")
+            out_lines.append("")
+
+        for sub_name, sub in table.items():
+            if not isinstance(sub, dict):
+                continue
+            out_lines.append(
+                f"[{_toml_key(table_name)}.{_toml_key(sub_name)}]"
+            )
+            for k, v in sub.items():
+                if isinstance(v, dict):
+                    raise ValueError(
+                        f"Nested table [{table_name}.{sub_name}.{k}] too deep."
+                    )
+                out_lines.append(f"{_toml_key(k)} = {_toml_scalar(v)}")
+            out_lines.append("")
 
     path.write_text("\n".join(out_lines), encoding="utf-8")
 
@@ -280,12 +321,17 @@ def _toml_string(s: str) -> str:
 def _deep_merge(base: dict, override: dict) -> dict:
     """Return a new dict with ``override`` layered on top of ``base``.
 
-    One level of nested dict merging is supported (enough for our config shape).
+    Supports two levels of nesting: flat tables (``[ports]``) and
+    table-of-tables (``[service_config.open-webui]``).
     """
     result = {k: (dict(v) if isinstance(v, dict) else v) for k, v in base.items()}
     for k, v in (override or {}).items():
         if isinstance(v, dict) and isinstance(result.get(k), dict):
-            result[k].update(v)
+            for sk, sv in v.items():
+                if isinstance(sv, dict) and isinstance(result[k].get(sk), dict):
+                    result[k][sk] = {**result[k][sk], **sv}
+                else:
+                    result[k][sk] = sv
         else:
             result[k] = v
     return result
