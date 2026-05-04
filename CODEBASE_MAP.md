@@ -437,7 +437,7 @@ detect_status() combines both:
 
 - `tests/test_grub.py` — unit tests for the GRUB merge logic (`merge_kernel_params`, `parse_cmdline_tokens`, `audit_iommu_params`, `extract_cmdline_default`, `rewrite_grub_text`)
 - `tests/test_config_system.py` — unit tests for the interactive config system: `_parse_config_option`, `_parse_selector`, `_build_config_items`, `_finalize_config`, `_write_toml` subtable support, `_deep_merge` dict-of-dicts, persistence round-trip, template load validation
-- Run: `python -m unittest discover tests` (or `python -m pytest ms-s1-max-setup/tests/`)
+- Run: `python -m pytest tests/` (from project root)
 
 ## Conventions
 
