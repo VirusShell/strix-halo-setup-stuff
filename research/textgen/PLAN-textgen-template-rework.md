@@ -1,9 +1,9 @@
 # TextGen Template Rework — Investigation Plan
 
 **Created:** 2026-04-30
-**Last updated:** 2026-05-01
-**Status:** Design decided — ready for implementation
-**Relates to:** `ms-s1-max-setup/templates/native/textgen.toml`, `research/textgen-installer-architecture.md`
+**Last updated:** 2026-05-03
+**Status:** Implemented — templates reworked
+**Relates to:** `ms-s1-max-setup/templates/native/textgen-full.toml`, `ms-s1-max-setup/templates/native/textgen-gguf.toml`, `research/textgen-installer-architecture.md`
 
 ---
 
@@ -210,26 +210,71 @@ for host-level concerns only.
 
 | Issue | Severity | Status | Description |
 |-------|----------|--------|-------------|
-| Full installer bypass | High | Open | We own the entire dependency tree with no sustainable update path |
-| CMD_FLAGS.txt ownership | Medium | **Resolved** | Seed defaults in CMD_FLAGS.txt (TextGen's native mechanism), launcher is env vars only |
-| cwd mismatch | High | Fixed (pending commit) | server.py can't find user_data/models |
-| torchao hack | Medium | Open | Install-then-uninstall is fragile; official installer handles it |
+| Full installer bypass | High | **Fixed** | Template now delegates to TextGen's one_click.py via start_linux.sh |
+| CMD_FLAGS.txt ownership | Medium | **Fixed** | Seed defaults in CMD_FLAGS.txt, no flags on command line |
+| cwd mismatch | High | **Fixed** | No custom launcher by default — TextGen handles its own cwd |
+| torchao hack | Medium | **Fixed** | Official installer handles it; we don't touch deps |
 | Vulkan vs ROCm not evaluated | Medium | **Resolved** | Vulkan RADV recommended for MoE TG; ROCm for pp-heavy. See research. |
-| Custom launch script | Medium | Open | Should be thin env-var wrapper, not duplicating TextGen logic |
+| Custom launch script | Medium | **Fixed** | Only created when user opts into ROCm features; thin conditional wrapper |
 | No `--portable` flag | Low | **Resolved** | Cosmetic only — hides training/extensions tabs |
-| `python_embeded/` naming | Low | Open | Doesn't match TextGen convention (portable_env or installer_files/env) |
-| Experimental ROCm builds | Medium | **Resolved** | Almost certainly not needed — ROCm 7.2 has native gfx1151 kernels |
+| `python_embeded/` naming | Low | **Fixed** | No custom env management — TextGen creates installer_files/ |
+| Experimental ROCm builds | Medium | **Fixed** | Available as opt-in config option (native gfx1151 wheels) |
 | ExLlamaV3 unavailable | Info | **Resolved** | CUDA-only, not viable on Strix Halo. Not a template flaw, just a constraint. |
 
 ---
 
-## Next Steps
+## Implementation (2026-05-03)
 
-1. ~~Research the portable build structure and `--portable` flag behavior~~ **Done**
-2. ~~Research Vulkan vs ROCm for llama.cpp on Strix Halo~~ **Done**
-3. ~~Investigate ExLlamaV3 on AMD~~ **Done** (CUDA-only, confirmed)
-4. Empirically verify the official ROCm 7.2 PyTorch wheel works on gfx1151
-   without HSA_OVERRIDE_GFX_VERSION (needed for Option B)
-5. Decide on approach (A, B, or both) and rework the template
-6. Update `research/textgen-installer-architecture.md` with findings (or
-   mark it partially superseded by `textgen-requirements-and-backends.md`)
+### Decision: Don't overstep TextGen's design
+
+The prior approach (Options A/B as mutually exclusive paths, custom launcher
+always baked in) was rejected for overstepping. TextGen already has a launcher
+(`start_linux.sh`) and a first-run setup flow. The tool should not replicate
+or bypass these.
+
+**New approach — user chooses, tool stays out of the way:**
+
+1. **Variant choice: Portable or Full** (feature set, not backend)
+   - Portable (Vulkan): pre-built, GGUF-only, best MoE performance on gfx1151
+   - Full: all features, TextGen's first-run handles backend selection
+
+2. **For Portable:** Download, write CMD_FLAGS.txt, done. User runs
+   `start_linux.sh` directly. No custom launcher.
+
+3. **For Full:** Clone, write CMD_FLAGS.txt, done. User runs `start_linux.sh`
+   directly. TextGen's first-run setup prompts for GPU type.
+
+4. **Post-install config options (Full only):**
+   - **ROCm environment tuning** — creates `run.sh` wrapper with gfx1151
+     stability vars (HSA_ENABLE_SDMA, HIP_VISIBLE_DEVICES, TUNABLEOP,
+     HIP_ALLOC_CONF). Only activates when `.enable_rocm_tuning` flag exists.
+   - **Native gfx1151 PyTorch wheels** — auto-replaces generic ROCm 7.2
+     wheels with native gfx1151 builds from `repo.amd.com/rocm/whl/gfx1151/`
+     after first-run completes. Triggered by `.enable_rocm_nightlies` flag.
+     Self-healing: marker cleared on `git pull` update so wheels re-apply.
+
+5. **No manual tasks.** If the user opts into nightlies, the launcher handles
+   it automatically on second launch (after first-run creates the env). If
+   they opt into tuning, the env vars are set by the wrapper. Nothing to
+   remember or hand-edit.
+
+### Why this is better
+
+- **No backend assumption.** Full install can use Vulkan OR ROCm — user picks
+  during TextGen's first-run prompt, not during our install.
+- **ROCm tuning is opt-in.** The env vars only matter if actually using ROCm.
+  Harmless if set but not using ROCm, but not forced on anyone.
+- **Nightlies are opt-in.** Native gfx1151 wheels are better (native kernels,
+  no ISA compat overhead, better GEMM via hipBLASLt fixes) but may lag behind
+  the generic ROCm version. User's choice.
+- **TextGen's update flow works.** `update_wizard_linux.sh` re-installs
+  generic PyTorch. Our nightlies marker is cleared on template update, so
+  the wrapper auto-reapplies native wheels on next launch.
+
+### Remaining verification
+
+- Empirically confirm the native gfx1151 wheels from `repo.amd.com` work
+  correctly inside TextGen's Miniforge env (version compatibility with
+  TextGen's pinned deps)
+- Confirm `--no-deps --force-reinstall` correctly swaps torch without
+  breaking the Miniforge env's dependency graph

@@ -6,8 +6,8 @@ install_method = "native"
 default_port = 7860
 required_ports = [7860]
 variant_of = "textgen"
-variant_label = "Full (ROCm)"
-variant_description = "Transformers, training, and llama.cpp"
+variant_label = "Full"
+variant_description = "All features — Transformers, training, extensions, llama.cpp"
 
 [[config_options]]
 key = "api_port"
@@ -15,12 +15,31 @@ label = "API port"
 type = "port"
 default = 5000
 
+[[config_options]]
+key = "rocm_tuning"
+label = "ROCm environment tuning (gfx1151 stability vars)"
+type = "bool"
+default = false
+true_value = "yes"
+false_value = ""
+
+[[config_options]]
+key = "rocm_nightlies"
+label = "Install native gfx1151 PyTorch wheels (replaces generic ROCm)"
+type = "bool"
+default = false
+true_value = "yes"
+false_value = ""
+
 post_install_notes = """
-First launch (runs the one-click installer — select AMD when prompted):
-  {textgen_root}/run.sh
+First launch (TextGen runs its first-time setup — select AMD GPU when prompted):
+  {textgen_root}/start_linux.sh
 
   The first run downloads ~10 GB (Miniforge, PyTorch, dependencies).
   Subsequent launches start immediately.
+
+  If you enabled ROCm options, use the wrapper launcher instead:
+    {textgen_root}/run.sh
 
 Web UI:
   http://localhost:{port}
@@ -29,88 +48,151 @@ OpenAI-compatible API:
   http://localhost:{config_api_port}/v1
 
 Models:
-  GGUF files go in {textgen_root}/textgen/user_data/models/
+  GGUF files go in {textgen_root}/user_data/models/
   Multi-file models (Transformers, EXL3) go in subdirectories.
 
 Persistent flags:
-  {textgen_root}/textgen/user_data/CMD_FLAGS.txt
+  {textgen_root}/user_data/CMD_FLAGS.txt
   (or change settings in the web UI)
 
 Update:
-  {textgen_root}/textgen/update_wizard_linux.sh
-
-Directory layout:
-  {textgen_root}/
-  ├── textgen/              Git clone (server.py, user_data/, installer_files/)
-  └── run.sh                Launch script (sets env vars, calls start_linux.sh)
+  {textgen_root}/update_wizard_linux.sh
 """
 
 [vars]
 textgen_root = "{home}/ai-stack/textgen"
 textgen_repo = "https://github.com/oobabooga/textgen.git"
+nightlies_index = "https://repo.amd.com/rocm/whl/gfx1151/"
 
 # -- Install steps -------------------------------------------------------------
 
-# 1. Create root directory
+# 1. Clone textgen
 [[native.steps]]
-cmd = ["mkdir", "-p", "{textgen_root}"]
+skip_if = ["test", "-d", "{textgen_root}/.git"]
+cmd = ["git", "clone", "{textgen_repo}", "{textgen_root}"]
 
-# 2. Clone textgen
+# 2. Ensure user_data directory exists (needed before first run)
 [[native.steps]]
-skip_if = ["test", "-d", "{textgen_root}/textgen/.git"]
-cmd = ["git", "clone", "{textgen_repo}", "{textgen_root}/textgen"]
+cmd = ["mkdir", "-p", "{textgen_root}/user_data"]
 
 # 3. Write CMD_FLAGS.txt with defaults
 [[native.steps]]
-write_file = "{textgen_root}/textgen/user_data/CMD_FLAGS.txt"
+write_file = "{textgen_root}/user_data/CMD_FLAGS.txt"
 content = """--no-mmap
 --api
 --listen --listen-port {port}
 --api-port {config_api_port}"""
 
-# 4. Symlink models_dir into textgen if configured
+# 4. Make TextGen's own scripts executable
 [[native.steps]]
-requires_var = "models_dir"
-skip_if = ["test", "-L", "{textgen_root}/textgen/user_data/models"]
-cmd = ["bash", "-c", "rm -rf {textgen_root}/textgen/user_data/models && ln -s {models_dir} {textgen_root}/textgen/user_data/models"]
+cmd = ["chmod", "+x", "{textgen_root}/start_linux.sh", "{textgen_root}/update_wizard_linux.sh"]
 
-# 5. Write launcher with ROCm env vars
+# 5. Symlink models_dir into textgen if configured
 [[native.steps]]
+optional = "Link TextGen models to shared storage ({models_dir_display})?"
+requires_var = "models_dir"
+skip_if = ["test", "-L", "{textgen_root}/user_data/models"]
+cmd = ["bash", "-c", "rm -rf {textgen_root}/user_data/models && ln -s {models_dir} {textgen_root}/user_data/models"]
+
+# 6. Write smart launcher (ROCm tuning + optional nightlies)
+[[native.steps]]
+requires_var = "config_rocm_tuning"
 write_file = "{textgen_root}/run.sh"
-content = '''
-#!/bin/bash
-export HSA_ENABLE_SDMA=0
-export HIP_VISIBLE_DEVICES=0
-export PYTORCH_TUNABLEOP_ENABLED=0
-export PYTORCH_HIP_ALLOC_CONF="backend:native,expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512"
-exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/textgen/start_linux.sh" "$@"
+content = '''#!/bin/bash
+SCRIPT_DIR="$(dirname "$(readlink -f "${{BASH_SOURCE[0]}}")")"
+
+# gfx1151 ROCm stability tuning
+if [ -f "$SCRIPT_DIR/.enable_rocm_tuning" ]; then
+    export HSA_ENABLE_SDMA=0
+    export HIP_VISIBLE_DEVICES=0
+    export PYTORCH_TUNABLEOP_ENABLED=0
+    export PYTORCH_HIP_ALLOC_CONF="backend:native,expandable_segments:True,garbage_collection_threshold:{gc_threshold},max_split_size_mb:512"
+fi
+
+# Auto-apply native gfx1151 PyTorch wheels after first-run setup
+if [ -f "$SCRIPT_DIR/.enable_rocm_nightlies" ]; then
+    ENV_DIR="$SCRIPT_DIR/installer_files/env"
+    MARKER="$SCRIPT_DIR/.rocm_nightlies_applied"
+    if [ -d "$ENV_DIR" ] && [ ! -f "$MARKER" ]; then
+        echo "[MS-S1 MAX] Installing native gfx1151 PyTorch wheels..."
+        "$ENV_DIR/bin/pip" install --no-deps --force-reinstall \
+            torch torchvision torchaudio \
+            --index-url {nightlies_index}
+        unset HSA_OVERRIDE_GFX_VERSION
+        touch "$MARKER"
+        echo "[MS-S1 MAX] Native gfx1151 wheels installed. HSA_OVERRIDE not needed."
+    fi
+fi
+
+exec "$SCRIPT_DIR/start_linux.sh" "$@"
 '''
 
-# 6. Make launcher executable
+# 7. Write launcher (nightlies-only variant, no tuning)
 [[native.steps]]
+requires_var = "config_rocm_nightlies"
+skip_if = ["test", "-f", "{textgen_root}/run.sh"]
+write_file = "{textgen_root}/run.sh"
+content = '''#!/bin/bash
+SCRIPT_DIR="$(dirname "$(readlink -f "${{BASH_SOURCE[0]}}")")"
+
+# Auto-apply native gfx1151 PyTorch wheels after first-run setup
+if [ -f "$SCRIPT_DIR/.enable_rocm_nightlies" ]; then
+    ENV_DIR="$SCRIPT_DIR/installer_files/env"
+    MARKER="$SCRIPT_DIR/.rocm_nightlies_applied"
+    if [ -d "$ENV_DIR" ] && [ ! -f "$MARKER" ]; then
+        echo "[MS-S1 MAX] Installing native gfx1151 PyTorch wheels..."
+        "$ENV_DIR/bin/pip" install --no-deps --force-reinstall \
+            torch torchvision torchaudio \
+            --index-url {nightlies_index}
+        unset HSA_OVERRIDE_GFX_VERSION
+        touch "$MARKER"
+        echo "[MS-S1 MAX] Native gfx1151 wheels installed. HSA_OVERRIDE not needed."
+    fi
+fi
+
+exec "$SCRIPT_DIR/start_linux.sh" "$@"
+'''
+
+# 8. Make launcher executable (only if it was written)
+[[native.steps]]
+skip_if = ["bash", "-c", "! test -f {textgen_root}/run.sh"]
 cmd = ["chmod", "+x", "{textgen_root}/run.sh"]
+
+# 9. Write ROCm tuning flag file
+[[native.steps]]
+requires_var = "config_rocm_tuning"
+write_file = "{textgen_root}/.enable_rocm_tuning"
+content = "# gfx1151 ROCm environment tuning enabled"
+
+# 10. Write nightlies flag file
+[[native.steps]]
+requires_var = "config_rocm_nightlies"
+write_file = "{textgen_root}/.enable_rocm_nightlies"
+content = "# Native gfx1151 PyTorch wheels will be installed after first run"
 
 # -- Update steps --------------------------------------------------------------
 
 [[native.update_steps]]
-cmd = ["git", "-C", "{textgen_root}/textgen", "pull"]
+cmd = ["git", "-C", "{textgen_root}", "pull"]
+
+# Clear nightlies marker so native wheels get re-applied after update
+[[native.update_steps]]
+skip_if = ["bash", "-c", "! test -f {textgen_root}/.enable_rocm_nightlies"]
+cmd = ["rm", "-f", "{textgen_root}/.rocm_nightlies_applied"]
 
 # -- Uninstall steps -----------------------------------------------------------
 
 [[native.uninstall_steps]]
-cmd = ["rm", "-f", "{textgen_root}/run.sh"]
+cmd = ["rm", "-f", "{textgen_root}/run.sh", "{textgen_root}/.enable_rocm_tuning", "{textgen_root}/.enable_rocm_nightlies"]
 
 # Preserve user data before removing the install
 [[native.uninstall_steps]]
-skip_if = ["bash", "-c", "! test -d {textgen_root}/textgen/user_data"]
-cmd = ["mv", "{textgen_root}/textgen/user_data", "{textgen_root}/user_data"]
+skip_if = ["bash", "-c", "! test -d {textgen_root}/user_data"]
+cmd = ["bash", "-c", "cp -a {textgen_root}/user_data {home}/ai-stack/textgen-user_data"]
 
 [[native.uninstall_steps]]
-cmd = ["rm", "-rf", "{textgen_root}/textgen"]
+cmd = ["rm", "-rf", "{textgen_root}"]
 
 [[native.uninstall_steps]]
 optional = "Also remove user data (models, settings, presets)?"
-cmd = ["rm", "-rf", "{textgen_root}/user_data"]
-
-[[native.uninstall_steps]]
-cmd = ["bash", "-c", "rmdir {textgen_root} 2>/dev/null || true"]
+cmd = ["rm", "-rf", "{home}/ai-stack/textgen-user_data"]

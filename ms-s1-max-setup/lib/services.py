@@ -944,7 +944,7 @@ def _run_config_screen(
 
     while True:
         _display_config_screen(svc.display_name, items)
-        hint = '  [a]ll / [d]efaults / numbers to change (e.g. "2" or "135"): '
+        hint = '  [Enter] confirm / [a]ll / [d]efaults / numbers to change (e.g. "135"): '
         raw = input(hint).strip().lower()
 
         if raw in ("", "d"):
@@ -1085,7 +1085,6 @@ def _run_native_steps(
 
         requires = step.get("requires_var")
         if requires and not ctx.get(requires):
-            ui.info(f"{label}: '{requires}' not configured — skipping.")
             continue
 
         if _should_skip_step(step, ctx, label=label):

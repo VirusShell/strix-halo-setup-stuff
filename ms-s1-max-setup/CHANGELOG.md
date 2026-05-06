@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **TextGen templates reworked to work with upstream installer design.**
+  Both `textgen-full` and `textgen-gguf` now clone/extract TextGen at
+  `~/ai-stack/textgen/` (flat, no nested `textgen/textgen/` subdirectory),
+  delegate first-run setup to TextGen's own `start_linux.sh`, and write
+  `CMD_FLAGS.txt` for persistent config.
+- **TextGen Full** gains two interactive config options: **ROCm environment
+  tuning** (gfx1151 stability vars) and **native gfx1151 PyTorch wheels**
+  (auto-replaces generic ROCm wheels after first run). Both opt-in, both
+  self-healing on update.
+- **TextGen GGUF** renamed from "GGUF-only (Vulkan)" to "Portable (Vulkan)"
+  with simplified install — no custom launcher, user runs `start_linux.sh`
+  directly.
+- Model storage linking now shows an interactive **`optional` prompt**
+  during install for both TextGen variants, matching Lemonade's behavior.
+  Previously the symlink step ran silently (or was silently skipped).
+- Config screen hint text clarified: `[Enter] confirm` replaces bare
+  `[d]efaults` label.
+- `requires_var` skip no longer emits a log line — reduces noise for
+  optional steps that are expected to be absent.
+
+### Added
+- `scripts/link-textgen-models.sh` — standalone script to retroactively
+  symlink an existing TextGen install's models directory to shared storage.
+  Moves existing models (no-clobber), idempotent if already linked.
+
 ### Deprecated
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
