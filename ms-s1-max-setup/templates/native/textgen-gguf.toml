@@ -6,8 +6,8 @@ install_method = "native"
 default_port = 7860
 required_ports = [7860]
 variant_of = "textgen"
-variant_label = "GGUF-only (Vulkan)"
-variant_description = "Portable Vulkan build — GGUF models only, no ROCm needed"
+variant_label = "Portable (Vulkan)"
+variant_description = "GGUF models only, no ROCm needed — best MoE performance on gfx1151"
 
 [[config_options]]
 key = "api_port"
@@ -16,8 +16,8 @@ type = "port"
 default = 5000
 
 post_install_notes = """
-First launch:
-  {textgen_root}/run.sh
+Launch:
+  {textgen_root}/start_linux.sh
 
 Web UI:
   http://localhost:{port}
@@ -26,11 +26,10 @@ OpenAI-compatible API:
   http://localhost:{config_api_port}/v1
 
 Models:
-  Place GGUF files in {textgen_root}/textgen/user_data/models/
-  Multi-file models (rare for GGUF) go in subdirectories.
+  Place GGUF files in {textgen_root}/user_data/models/
 
 Persistent flags:
-  {textgen_root}/textgen/user_data/CMD_FLAGS.txt
+  {textgen_root}/user_data/CMD_FLAGS.txt
   (or change settings in the web UI)
 
 To update, download a new portable release from:
@@ -40,6 +39,7 @@ To update, download a new portable release from:
 
 [vars]
 textgen_root = "{home}/ai-stack/textgen"
+textgen_parent = "{home}/ai-stack"
 textgen_version = "4.6.2"
 release_archive = "textgen-portable-{textgen_version}-linux-vulkan.tar.gz"
 release_url = "https://github.com/oobabooga/textgen/releases/download/v{textgen_version}/{release_archive}"
@@ -47,71 +47,57 @@ extracted_dir = "textgen-portable-{textgen_version}-linux-vulkan"
 
 # -- Install steps -------------------------------------------------------------
 
-# 1. Create root directory
+# 1. Ensure parent directory exists
 [[native.steps]]
-cmd = ["mkdir", "-p", "{textgen_root}"]
+cmd = ["mkdir", "-p", "{textgen_parent}"]
 
 # 2. Download portable Vulkan release
 [[native.steps]]
-skip_if = ["test", "-d", "{textgen_root}/textgen"]
+skip_if = ["test", "-d", "{textgen_root}"]
 cmd = ["curl", "-fSL", "-o", "/tmp/{release_archive}", "{release_url}"]
 
-# 3. Extract to root directory
+# 3. Extract to parent directory
 [[native.steps]]
-skip_if = ["test", "-d", "{textgen_root}/textgen"]
-cmd = ["tar", "-xzf", "/tmp/{release_archive}", "-C", "{textgen_root}"]
+skip_if = ["test", "-d", "{textgen_root}"]
+cmd = ["tar", "-xzf", "/tmp/{release_archive}", "-C", "{textgen_parent}"]
 
-# 4. Rename extracted directory
+# 4. Rename extracted directory to final location
 [[native.steps]]
-skip_if = ["test", "-d", "{textgen_root}/textgen"]
-cmd = ["mv", "{textgen_root}/{extracted_dir}", "{textgen_root}/textgen"]
+skip_if = ["test", "-d", "{textgen_root}"]
+cmd = ["mv", "{textgen_parent}/{extracted_dir}", "{textgen_root}"]
 
 # 5. Clean up downloaded archive
 [[native.steps]]
 cmd = ["rm", "-f", "/tmp/{release_archive}"]
 
-# 6. Symlink models_dir into textgen if configured
+# 6. Make TextGen's launcher executable
 [[native.steps]]
-requires_var = "models_dir"
-skip_if = ["test", "-L", "{textgen_root}/textgen/user_data/models"]
-cmd = ["bash", "-c", "rm -rf {textgen_root}/textgen/user_data/models && ln -s {models_dir} {textgen_root}/textgen/user_data/models"]
+cmd = ["chmod", "+x", "{textgen_root}/start_linux.sh"]
 
-# 7. Write CMD_FLAGS.txt with defaults
+# 7. Symlink models_dir into textgen if configured
 [[native.steps]]
-write_file = "{textgen_root}/textgen/user_data/CMD_FLAGS.txt"
+optional = "Link TextGen models to shared storage ({models_dir_display})?"
+requires_var = "models_dir"
+skip_if = ["test", "-L", "{textgen_root}/user_data/models"]
+cmd = ["bash", "-c", "rm -rf {textgen_root}/user_data/models && ln -s {models_dir} {textgen_root}/user_data/models"]
+
+# 8. Write CMD_FLAGS.txt with defaults
+[[native.steps]]
+write_file = "{textgen_root}/user_data/CMD_FLAGS.txt"
 content = """--no-mmap
 --api
 --listen --listen-port {port}
 --api-port {config_api_port}"""
 
-# 8. Write launcher (Vulkan needs no ROCm env vars)
-[[native.steps]]
-write_file = "{textgen_root}/run.sh"
-content = '''
-#!/bin/bash
-exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/textgen/start_linux.sh" "$@"
-'''
-
-# 9. Make launcher executable
-[[native.steps]]
-cmd = ["chmod", "+x", "{textgen_root}/run.sh"]
-
 # -- Uninstall steps -----------------------------------------------------------
 
 [[native.uninstall_steps]]
-cmd = ["rm", "-f", "{textgen_root}/run.sh"]
-
-# Preserve user data before removing the install
-[[native.uninstall_steps]]
-skip_if = ["bash", "-c", "! test -d {textgen_root}/textgen/user_data"]
-cmd = ["mv", "{textgen_root}/textgen/user_data", "{textgen_root}/user_data"]
+skip_if = ["bash", "-c", "! test -d {textgen_root}/user_data"]
+cmd = ["bash", "-c", "cp -a {textgen_root}/user_data {textgen_parent}/textgen-user_data"]
 
 [[native.uninstall_steps]]
-cmd = ["rm", "-rf", "{textgen_root}/textgen"]
+cmd = ["rm", "-rf", "{textgen_root}"]
 
 [[native.uninstall_steps]]
 optional = "Also remove user data (models, settings, presets)?"
-cmd = ["rm", "-rf", "{textgen_root}/user_data"]
-
-[[native.uninstall_steps]]
-cmd = ["bash", "-c", "rmdir {textgen_root} 2>/dev/null || true"]
+cmd = ["rm", "-rf", "{textgen_parent}/textgen-user_data"]

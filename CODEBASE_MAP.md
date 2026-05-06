@@ -33,7 +33,11 @@ MS-S1_MAX/                              # Workspace root
 │           ├── kyuz0-toolbox-analysis.md
 │           └── install-session-notes.md
 ├── scripts/                            # Standalone utility scripts
-│   └── remove-anythingllm.sh           # Complete AnythingLLM removal
+│   ├── remove-anythingllm.sh           # Complete AnythingLLM removal
+│   └── link-textgen-models.sh          # Retroactively symlink TextGen models to shared storage
+├── tests/                              # Unit tests (pytest)
+│   ├── test_grub.py                    # GRUB merge logic
+│   └── test_config_system.py           # Interactive config system
 ├── research/                           # Research output
 │   ├── fastflowlm-integration-research.md
 │   ├── fhs-service-filesystem-maps.md
@@ -73,9 +77,6 @@ MS-S1_MAX/                              # Workspace root
     │   │   ├── textgen-gguf.toml       # TextGen variant group
     │   │   └── distrobox.toml
     │   └── distrobox/                  # Distrobox container services (empty)
-    ├── tests/
-    │   ├── test_grub.py                # Unit tests for GRUB merge logic
-    │   └── test_config_system.py       # Unit tests for interactive config system
     ├── docs/
     │   └── fastflowlm.md
     ├── backups/                         # [runtime] Auto-created before file overwrites
@@ -294,7 +295,7 @@ Config screen UX: numbered list → user enters `d`/Enter (defaults), `a` (all),
 
 **Variant grouping fields (optional):**
 - `variant_of = "textgen"` — group key; templates sharing this value appear as one menu entry
-- `variant_label = "Full (ROCm)"` — label shown in the variant sub-menu
+- `variant_label = "Full"` — label shown in the variant sub-menu
 - `variant_description = "..."` — description shown in the variant sub-menu
 
 When a user selects a variant group, `select_service()` presents a sub-menu listing each variant with its label, description, and install status.
