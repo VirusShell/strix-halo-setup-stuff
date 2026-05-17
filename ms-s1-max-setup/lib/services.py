@@ -458,6 +458,7 @@ def install_service(
                 return False, state
             ok, state = uninstall_service(
                 svc, tool_root, cfg, state, templates=templates,
+                preserve_volumes=True,
             )
             if not ok:
                 ui.error("Teardown failed — aborting redeploy.")
@@ -573,6 +574,7 @@ def uninstall_service(
     state: dict,
     *,
     templates: list[ServiceTemplate] | None = None,
+    preserve_volumes: bool = False,
 ) -> tuple[bool, dict]:
     """Remove a tracked service. Returns ``(success, updated_state)``."""
     from . import config as config_mod
@@ -591,9 +593,12 @@ def uninstall_service(
                 return False, state
 
     if svc.install_method == "docker-compose":
-        remove_data = ui.prompt_yes_no(
-            "Also remove data volumes?", default=False,
-        )
+        if preserve_volumes:
+            remove_data = False
+        else:
+            remove_data = ui.prompt_yes_no(
+                "Also remove data volumes?", default=False,
+            )
         ok = compose.uninstall_compose_service(
             svc, tool_root, cfg, remove_data=remove_data,
         )

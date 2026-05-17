@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Open WebUI template stripped to upstream defaults.** Removed all
+  hardcoded environment variables (`WEBUI_AUTH`, `WEBUI_SECRET_KEY`,
+  `ENABLE_SIGNUP`, `DEFAULT_USER_ROLE`, `RAG_EMBEDDING_ENGINE`,
+  `OLLAMA_BASE_URL`, `ENABLE_AUTOCOMPLETE_GENERATION`) and all four
+  `[[config_options]]` entries. OpenWebUI now manages its own auth,
+  signup, secret key, embedding engine, and backend discovery. Port
+  remains the only user-facing config option.
+
+### Fixed
+- **Redeploy no longer asks to remove data volumes.** The confirmation
+  message promises volumes are preserved; now the uninstall subroutine
+  skips the volume-removal prompt during redeploy (via
+  `preserve_volumes` flag).
+
+### Previously Changed
 - **TextGen templates reworked to work with upstream installer design.**
   Both `textgen-full` and `textgen-gguf` now clone/extract TextGen at
   `~/ai-stack/textgen/` (flat, no nested `textgen/textgen/` subdirectory),
