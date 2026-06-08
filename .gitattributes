@@ -1,0 +1,20 @@
+# Repository line-ending policy.
+# This tool targets Linux; keep LF in the repo for all text so shell scripts
+# and Python run correctly on the target machine regardless of the dev OS.
+* text=auto eol=lf
+
+# Shell scripts must always be LF — they execute on the Linux target.
+*.sh text eol=lf
+
+# Windows launchers (if any are added later) keep CRLF.
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Known binaries: no EOL munging, no diff noise.
+*.7z   binary
+*.zip  binary
+*.gz   binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.ico  binary

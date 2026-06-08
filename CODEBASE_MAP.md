@@ -1,6 +1,6 @@
 # Codebase Map — ms-s1-max-setup
 
-Last updated: 2026-05-03 | Tool version: 0.14.0
+Last updated: 2026-06-08 | Tool version: 0.15.0
 
 ## Project Overview
 
@@ -13,17 +13,24 @@ only — no pip, no venv.
 
 ```
 MS-S1_MAX/                              # Workspace root
+├── README.md                          # Project landing page (usage, repo layout)
+├── LICENSE                             # MIT
+├── CLAUDE.md                           # Project instructions for Claude Code
 ├── TODO.md                             # Backlog: open items and ideas
 ├── CODEBASE_MAP.md                     # THIS FILE
+├── .gitignore
 ├── docs/                               # Documentation (live only)
 │   ├── comfyui/                        # AMD Strix Halo (gfx1151) AI stack
 │   │   ├── updated-brief.md            # Authoritative setup reference (all decisions)
 │   │   ├── guide-review-2026-04-25.md  # Open issues in the old setup guide
 │   │   ├── flags-research.md           # ComfyUI launch flags for gfx1151
 │   │   └── comfyui-reqs.txt            # ComfyUI requirements checklist
-│   ├── fastflowlm.md                  # NPU runtime reference
-│   └── archive/                        # Superseded docs and compressed archives
-│       ├── archive.7z
+│   ├── interactive-config/             # Interactive config system spec (shipped v0.14.0)
+│   │   └── requirements.md, design.md, tasks.md
+│   ├── strix-halo_textgen_configuration.md  # TextGen claim cross-validation (sourced)
+│   ├── fastflowlm.md                   # NPU runtime reference
+│   └── archive/                        # Superseded docs and completed plans
+│       ├── claude.web-ultraplan.md     # Open WebUI notes plan (shipped 59ea383)
 │       ├── setup-tool/                 # Setup tool design history
 │       │   ├── spec.md, service-management-ux-plan.md, service-research.md
 │       │   ├── audit-2026-04-24.md, manual-step-audit-2026-04-26.md
@@ -34,15 +41,24 @@ MS-S1_MAX/                              # Workspace root
 │           └── install-session-notes.md
 ├── scripts/                            # Standalone utility scripts
 │   ├── remove-anythingllm.sh           # Complete AnythingLLM removal
-│   └── link-textgen-models.sh          # Retroactively symlink TextGen models to shared storage
+│   ├── link-textgen-models.sh          # Retroactively symlink TextGen models to shared storage
+│   └── verify-fhs-paths.sh             # Probe live FHS service paths on the box
 ├── tests/                              # Unit tests (pytest)
 │   ├── test_grub.py                    # GRUB merge logic
 │   └── test_config_system.py           # Interactive config system
 ├── research/                           # Research output
+│   ├── comfyui-gfx1151-env-vars-and-flags.md
+│   ├── comfyui-model-directory-architecture.md
 │   ├── fastflowlm-integration-research.md
 │   ├── fhs-service-filesystem-maps.md
 │   ├── fhs-service-paths-research.md
-│   └── lemonade-protecthome-research.md
+│   ├── lemonade-protecthome-research.md
+│   ├── open-webui-research.md
+│   ├── rocm-gfx1151-env-var-audit.md
+│   ├── textgen-installer-architecture.md
+│   └── textgen/
+│       ├── PLAN-textgen-template-rework.md
+│       └── textgen-requirements-and-backends.md
 │
 └── ms-s1-max-setup/                    # THE TOOL (self-contained)
     ├── setup.py                        # Entry point + main menu loop
@@ -77,12 +93,9 @@ MS-S1_MAX/                              # Workspace root
     │   │   ├── textgen-gguf.toml       # TextGen variant group
     │   │   └── distrobox.toml
     │   └── distrobox/                  # Distrobox container services (empty)
-    ├── docs/
-    │   └── fastflowlm.md
-    ├── backups/                         # [runtime] Auto-created before file overwrites
-    ├── logs/                            # [runtime] Session logs (setup-*.log)
+    ├── backups/                        # [runtime] Auto-created before file overwrites
+    ├── logs/                           # [runtime] Session logs (setup-*.log)
     ├── CHANGELOG.md
-    ├── README.md
     └── .gitignore
 ```
 
@@ -98,7 +111,7 @@ MS-S1_MAX/                              # Workspace root
 
 ### `lib/config.py` — Configuration Persistence
 
-- **Version**: `TOOL_VERSION = "0.14.0"`
+- **Version**: `TOOL_VERSION = "0.15.0"`
 - **Files**: `config.toml` (user prefs) + `state.toml` (activity log), both inside tool directory
 - **Read**: `load_or_init()` → `(config, state, first_run)`. Deep-merges with defaults. Runs `_migrate_infra_root()` on load and auto-saves if migration occurred.
 - **Write**: Custom TOML emitter (stdlib has no writer). Supports one level of sub-tables (e.g., `[service_config.open-webui]`). Raises `ValueError` if nesting exceeds two levels.
@@ -117,7 +130,7 @@ MS-S1_MAX/                              # Workspace root
 **config.toml shape:**
 ```toml
 [tool]
-version = "0.14.0"
+version = "0.15.0"
 [host]
 group = "ai-stack"             # shared group for non-home dirs
 [paths]
@@ -185,7 +198,8 @@ kernel_params = "2026-04-20"
   4. Format compose body with `{port}`, `{compose_dir}`, `{home}`, `{infra_root}` (deprecated), `{secret_hex}`, `{config_*}` (from config_rendered). Missing placeholder → clear error with template and key name.
   5. Backup existing file, write new one
   6. `docker compose pull` + `docker compose up -d`
-- `update_compose_service(svc, tool_root, cfg)` — locates existing compose file, runs `docker compose pull` + `up -d`. Errors if compose file missing (needs redeploy).
+- `update_compose_service(svc, tool_root, cfg)` — locates existing compose file, offers volume backup (with size display), then runs `docker compose pull` + `up -d`. Stops containers before backup for consistency. On successful update, offers to remove the backup to reclaim space. Restarts containers if backup fails or pull fails after stop.
+- Volume backup helpers: `_list_project_volumes()` (compose label filter), `_get_volume_size()` (via alpine container), `_backup_volumes()` (tar.gz to `backups/volumes/<service>/`), `_offer_volume_backup()` (size display + prompt), `_format_size()` (human-readable bytes)
 - `uninstall_compose_service(svc, tool_root, cfg, *, remove_data=False)` — runs `docker compose down` (with `-v` if `remove_data`). Does not delete compose dir from disk.
 
 ### `lib/detect.py` — Live System Inspection
@@ -445,6 +459,6 @@ detect_status() combines both:
 - **Python 3.12+** — enforced at startup
 - **Local imports** to avoid circular deps (config ↔ services)
 - **State mutations save immediately** to disk
-- **Backups** stored under `<tool_root>/backups/` before any file overwrite
+- **Backups** stored under `<tool_root>/backups/` — file backups before overwrites, volume backups (tar.gz) before compose updates at `backups/volumes/<service>/`
 - **ANSI colors** auto-disabled off-TTY via `ui.configure_colors()`
 - **Template substitution** uses Python str.format() — post_install_notes keys: `{port}`, `{home}`, `{user}`, `{architecture}`, `{ubuntu_codename}`, `{compose_dir}`, `{models_dir}`, `{models_dir_display}`, `{infra_root}` (deprecated), `{group}`, `{gc_threshold}`, `{backend_connections}`, `{config_<key>}`, plus `[vars]`. Compose body keys: `{port}`, `{home}`, `{compose_dir}`, `{infra_root}` (deprecated), `{secret_hex}`, `{config_<key>}`.
