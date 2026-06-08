@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-06-08
+
+### Added
+- **MIT `LICENSE`** at the repository root.
+- **Root `README.md`** for the repository landing page, moved up from
+  `ms-s1-max-setup/README.md` and updated to reflect the current repo layout
+  (tests/docs/research live at the root) and usage path.
+- **Volume backup on compose update.** `update_compose_service` now offers to
+  back up a service's named Docker volumes (`tar.gz` under
+  `backups/volumes/<service>/`) before pulling — showing the on-disk size
+  first and offering to remove the backup afterwards to reclaim space.
+  Containers are stopped for a consistent snapshot and restarted if the pull
+  or backup fails. New helpers: `_list_project_volumes`, `_get_volume_size`,
+  `_backup_volumes`, `_offer_volume_backup`, `_format_size`.
+- `scripts/link-textgen-models.sh` — standalone script to retroactively
+  symlink an existing TextGen install's models directory to shared storage.
+  Moves existing models (no-clobber), idempotent if already linked.
+
 ### Changed
 - **Open WebUI template stripped to upstream defaults.** Removed all
   hardcoded environment variables (`WEBUI_AUTH`, `WEBUI_SECRET_KEY`,
@@ -15,14 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[[config_options]]` entries. OpenWebUI now manages its own auth,
   signup, secret key, embedding engine, and backend discovery. Port
   remains the only user-facing config option.
-
-### Fixed
-- **Redeploy no longer asks to remove data volumes.** The confirmation
-  message promises volumes are preserved; now the uninstall subroutine
-  skips the volume-removal prompt during redeploy (via
-  `preserve_volumes` flag).
-
-### Previously Changed
 - **TextGen templates reworked to work with upstream installer design.**
   Both `textgen-full` and `textgen-gguf` now clone/extract TextGen at
   `~/ai-stack/textgen/` (flat, no nested `textgen/textgen/` subdirectory),
@@ -43,14 +53,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `requires_var` skip no longer emits a log line — reduces noise for
   optional steps that are expected to be absent.
 
-### Added
-- `scripts/link-textgen-models.sh` — standalone script to retroactively
-  symlink an existing TextGen install's models directory to shared storage.
-  Moves existing models (no-clobber), idempotent if already linked.
-
 ### Deprecated
 - `../docs/service-research.md` — initial install-source / port-table
   research doc. Its findings are now baked into the current service
+  templates.
+
+### Removed
+- **Repository prepared for public release.** Removed `docs/archive/archive.7z`
+  and the now-dead `.claudeignore`; untracked `.claude/settings.local.json`
+  (per-machine Claude Code settings) and added it to `.gitignore`.
+
+### Fixed
+- **Redeploy no longer asks to remove data volumes.** The confirmation
+  message promises volumes are preserved; now the uninstall subroutine
+  skips the volume-removal prompt during redeploy (via
+  `preserve_volumes` flag).
 
 ## [0.14.0] — 2026-05-03
 

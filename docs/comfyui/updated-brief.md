@@ -3,7 +3,7 @@
 **Purpose:** Standalone reference capturing all research and decisions from
 prior conversations. A new chat should be able to pick this up and continue
 without re-researching anything.
-**Date:** 2026-04-27
+**Date:** 2026-04-27 (rev 2)
 **Status:** Pre-install. Directory layout finalized. Next step is updating
 the install template (`comfyui.toml`) and running the install.
 
@@ -71,44 +71,23 @@ As of 2026-04-25, the newest Linux wheel is:
 **This will change.** Always check the index for the latest before installing.
 Do NOT pin a specific version in docs — let pip resolve the latest from the index.
 
-### Two-step PyTorch install (AMD index + PyPI)
+### `--extra-index-url` is required
 
 AMD's gfx1151 index only hosts torch, torchvision, torchaudio, and ROCm SDK
 packages. Torch's transitive dependencies (`filelock`, `networkx`, `sympy`,
-torchvision's `pillow`, etc.) are NOT on the AMD index.
+torchvision's `pillow`, etc.) are NOT on the AMD index. Using `--index-url`
+alone replaces PyPI entirely, so pip can't resolve those deps and the install
+fails with "no matching distribution."
 
-**The naive approach fails:** Using `--index-url` alone replaces PyPI entirely,
-so pip can't resolve transitive deps and the install fails with "no matching
-distribution."
-
-**The obvious fix also fails:** Adding `--extra-index-url https://pypi.org/simple/`
-makes pip see *both* indexes. pip then picks the *highest version number* across
-all indexes. As of 2026-04-27, PyPI has torch 2.11.0 (CUDA-only) while AMD's
-index has torch 2.10.0+rocm7.12.0. pip sees 2.11.0 > 2.10.0 and installs the
-CUDA wheel — pulling in nvidia-cudnn, cuda-toolkit, etc. The `+rocm7.12.0`
-local version suffix is *not* considered in pip's version ordering.
-
-**Working pattern — two-step install:**
-
+**Always pair with PyPI fallback:**
 ```bash
-# Step 1: Install AMD wheels only, skip dependency resolution
-pip install --no-deps torch torchvision torchaudio \
-  --index-url https://repo.amd.com/rocm/whl/gfx1151/
-
-# Step 2: Fill in transitive deps — torch is already installed,
-# so pip won't replace it (it just installs missing deps)
 pip install torch torchvision torchaudio \
   --index-url https://repo.amd.com/rocm/whl/gfx1151/ \
   --extra-index-url https://pypi.org/simple/
 ```
 
-Step 1 pins the AMD wheels without resolving their dependencies. Step 2 runs
-normal resolution — since torch is already installed at 2.10.0+rocm7.12.0, pip
-satisfies the `torch` requirement locally and only fetches missing transitive
-deps from PyPI.
-
-This pattern applies to all install commands that use the AMD index (stable,
-nightly, and any custom node that needs AMD-specific wheels).
+This applies to all install commands that use the AMD index (stable, nightly,
+and any custom node that needs AMD-specific wheels).
 
 ### Why this index, not others
 
@@ -158,27 +137,23 @@ print('(Expect ~25-37 TFLOPS with hipBLASLt, ~5 TFLOPS without)')
 |----------|-------|-----------|
 | `HIP_VISIBLE_DEVICES` | `0` | Target the iGPU |
 | `HSA_ENABLE_SDMA` | `0` | Fixes checkerboard artifacts during VAE decode on APUs |
-| `HSA_USE_SVM` | `0` | Prevents memory crashes on unified memory APUs. Source: bkpaine1's launch script (https://github.com/bkpaine1/AMD-Strix-Halo-AI-Guide) and TheRock issue 2945. |
-| `PYTORCH_HIP_ALLOC_CONF` | `backend:native,expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512` | Memory allocator tuning for unified memory. `backend:native` explicitly selects PyTorch's native HIP allocator (source: bkpaine1's comfyui-amd.sh). 0.8 threshold is conservative; 0.9 also works. |
-
-### Actively unset in launch script:
-
-| Variable | Why |
-|----------|-----|
-| `HSA_OVERRIDE_GFX_VERSION` | NOT needed with native gfx1151 wheels. Older guides told users to add this to `.bashrc`; if it lingers, it causes silent correctness issues. bkpaine1's launch script explicitly unsets it. Source: https://github.com/ROCm/ROCm/issues/6034, bkpaine1/AMD-Strix-Halo-AI-Guide `comfyui-amd.sh`. |
+| `PYTORCH_HIP_ALLOC_CONF` | `backend:native,expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512` | Memory allocator tuning for unified memory. `backend:native` selects PyTorch's native allocator (some ROCm shell profiles set `backend:malloc` which [crashes PyTorch](https://github.com/ROCm/ROCm/issues/6034)). 0.8 threshold is conservative; 0.9 also works (used in [ROCm/TheRock discussion 655](https://github.com/ROCm/TheRock/discussions/655)). |
+| `MIOPEN_USER_DB_PATH` | `~/.config/miopen/` | Cache for compiled GPU kernels. First-run is 3-5x slower without warm cache. |
+| `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL` | `1` | Enables experimental AOTriton SDPA kernels for gfx1151. [ROCm/ROCm issue 6034](https://github.com/ROCm/ROCm/issues/6034) documents SDPA going from 44ms to 2.3ms per call (19x). Used in [ROCm/TheRock issue 3128](https://github.com/ROCm/TheRock/issues/3128) for SD3 inference and [kyuz0's vLLM toolboxes](https://deepwiki.com/kyuz0/amd-strix-halo-vllm-toolboxes/5.2-software-stack). ROCm PyTorch docs confirm [experimental AOTriton support for gfx1151](https://rocm.docs.amd.com/en/latest/compatibility/ml-compatibility/pytorch-compatibility.html). **Note:** This is a DIFFERENT variable from `FLASH_ATTENTION_TRITON_AMD_ENABLE` — AOTriton operates at the PyTorch SDPA level, not the flash-attn package level. |
 
 ### Do NOT set (confirmed harmful or unnecessary):
 
 | Variable | Why not |
 |----------|---------|
+| `HSA_OVERRIDE_GFX_VERSION` | NOT needed with native gfx1151 wheels. https://github.com/ROCm/ROCm/issues/6034 explicitly confirms. Setting it can cause silent correctness issues. Only needed for non-native builds (e.g. some ollama ROCm builds). |
 | `PYTORCH_TUNABLEOP_ENABLED` | Causes slowdowns and display server crashes on gfx1151. https://github.com/ROCm/TheRock/issues/2987 explicitly unsets it. IgnatBeresnev's Docker repo removed it after testing. |
-| `MIOPEN_USER_DB_PATH` | `~/.config/miopen/` is already the default value. Setting it is a no-op. MIOpen cache location documented here for reference only. |
 
 ### Deferred (test individually later):
 
 | Variable | Status |
 |----------|--------|
 | `FLASH_ATTENTION_TRITON_AMD_ENABLE=1` | Mixed results for ComfyUI inference. One user reports no rendering time improvement. 19x speedup was for ML training, not inference. Requires flash-attn from main_perf branch. |
+| `HSA_USE_SVM=0` | Single source (https://github.com/ROCm/TheRock/issues/2945). Insufficient data. |
 
 ---
 
@@ -188,11 +163,11 @@ print('(Expect ~25-37 TFLOPS with hipBLASLt, ~5 TFLOPS without)')
 
 | Flag | Rationale |
 |------|-----------|
-| `--disable-mmap` | Critical. Memory mapping above 64GB is very slow on gfx1151 due to ROCm issue. |
+| `--disable-mmap` | Critical. Memory mapping above 64GB is very slow on gfx1151 due to a known ROCm memory residency issue (see [pytorch/pytorch issue 171687](https://github.com/pytorch/pytorch/issues/171687)). |
 | `--use-pytorch-cross-attention` | xformers does not exist for AMD. Uses PyTorch's native attention. |
 | `--fp32-vae` | bf16 has documented bugs on gfx1151 (https://github.com/ROCm/ROCm/issues/6034). With 128GB unified memory, fp32's extra cost is irrelevant. |
 | `--highvram` | Keeps models in GPU memory. On unified memory there's nowhere useful to offload to. Multiple 128GB configs use this. |
-| `--disable-smart-memory` | Prevents ComfyUI from offloading models — counterproductive on unified memory. Used by both TheRock discussion 655 and issue 2987. |
+| `--disable-smart-memory` | Prevents ComfyUI from offloading models — counterproductive on unified memory. Used in [ROCm/TheRock discussion 655](https://github.com/ROCm/TheRock/discussions/655) and [ROCm/TheRock issue 2987](https://github.com/ROCm/TheRock/issues/2987). |
 | `--listen 0.0.0.0` | Remote access from LAN (MS-S1 MAX is accessed via RDP). |
 
 ### Test individually (insufficient data to default):
@@ -286,11 +261,11 @@ restore-dependencies` rebuilds deps from the nodes still in `custom_nodes/`.
 ```bash
 #!/bin/bash
 cd "$(dirname "$0")"
-unset HSA_OVERRIDE_GFX_VERSION
 HSA_ENABLE_SDMA=0 \
-HSA_USE_SVM=0 \
 HIP_VISIBLE_DEVICES=0 \
 PYTORCH_HIP_ALLOC_CONF="backend:native,expandable_segments:True,garbage_collection_threshold:0.8,max_split_size_mb:512" \
+TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1 \
+MIOPEN_USER_DB_PATH="$HOME/.config/miopen/" \
 ./python_embeded/bin/python -s ComfyUI/main.py \
   --disable-mmap --use-pytorch-cross-attention --fp32-vae \
   --highvram --disable-smart-memory --listen 0.0.0.0
@@ -573,13 +548,18 @@ the gfx1151-specific index.
 Weekly release cycle means nodes >3 months old may have issues. Not AMD-specific.
 This is why version locking matters.
 
-### flash-attention on AMD
+### flash-attention on AMD — two separate mechanisms
 
-Available via Triton backend with `FLASH_ATTENTION_TRITON_AMD_ENABLE=1`.
-Requires flash-attn from `main_perf` branch. Testing for ComfyUI specifically
-showed mixed results — 19x speedup documented in ROCm issue 6034 was for ML
-training workloads, not ComfyUI inference. One user in ComfyUI discussion 12761
-reported no rendering time improvement.
+**`TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`** — Enables experimental AOTriton
+kernels for PyTorch's Scaled Dot Product Attention (SDPA). This operates at the
+PyTorch level and does NOT require the flash-attn package. Set by default in our
+launch script based on strong community evidence (see env vars section).
+
+**`FLASH_ATTENTION_TRITON_AMD_ENABLE=1`** — Separate variable that enables the
+flash-attn *package* to use AMD's Triton backend. Requires flash-attn installed
+from `main_perf` branch. Testing for ComfyUI specifically showed mixed results —
+one user in [Comfy-Org/ComfyUI discussion 12761](https://github.com/Comfy-Org/ComfyUI/discussions/12761)
+reported no rendering time improvement. This remains deferred — test later.
 
 ### HSA_OVERRIDE_GFX_VERSION — resolved
 
@@ -622,10 +602,12 @@ All verified as of 2026-04-25.
 
 ### Issue trackers and discussions
 
-- **ROCm/ROCm issue 6034 (bkpaine, March 2026):** https://github.com/ROCm/ROCm/issues/6034 — 93 ML experiments, 5 critical bf16 bugs, confirms HSA_OVERRIDE no longer needed, 19x AOTriton speedup
-- **ROCm/TheRock discussion 655:** https://github.com/ROCm/TheRock/discussions/655 — self-contained gfx1151 wheels, launch scripts with env vars
+- **ROCm/ROCm issue 6034 (bkpaine, March 2026):** https://github.com/ROCm/ROCm/issues/6034 — 93 ML experiments, 5 critical bf16 bugs, confirms HSA_OVERRIDE no longer needed, 19x AOTriton SDPA speedup, warns `backend:malloc` crashes PyTorch
+- **ROCm/ROCm issue 5404:** https://github.com/ROCm/ROCm/issues/5404 — AOTriton not available for gfx1151 in official Docker, documents TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL
+- **ROCm/TheRock discussion 655:** https://github.com/ROCm/TheRock/discussions/655 — self-contained gfx1151 wheels, launch scripts with env vars, `backend:native` in PYTORCH_HIP_ALLOC_CONF
 - **ROCm/TheRock issue 2945:** https://github.com/ROCm/TheRock/issues/2945 — bitsandbytes + precision issues, bf16 audio tensor crash
 - **ROCm/TheRock issue 2987:** https://github.com/ROCm/TheRock/issues/2987 — memory management creep, explicitly unsets TUNABLEOP
+- **ROCm/TheRock issue 3128:** https://github.com/ROCm/TheRock/issues/3128 — gfx1151 SD3 inference benchmark using TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL
 - **pytorch/pytorch issue 171687:** https://github.com/pytorch/pytorch/issues/171687 — LLM decode dominated by hipMemcpyWithStream
 - **ROCm/ROCm issue 4748:** https://github.com/ROCm/ROCm/issues/4748 — gfx1151 rocBLAS/hipBLAS performance regression vs gfx1100
 - **Comfy-Org/ComfyUI discussion 12761:** https://github.com/Comfy-Org/ComfyUI/discussions/12761 — flash attention "don't bother" for ComfyUI
@@ -636,6 +618,8 @@ All verified as of 2026-04-25.
 ### Community guides
 
 - **kyuz0 ComfyUI toolboxes:** https://github.com/kyuz0/amd-strix-halo-comfyui-toolboxes — rejected for our use (everything in /opt, wiped on refresh), but useful for flag and env var reference
+- **kyuz0 vLLM toolboxes (software stack):** https://deepwiki.com/kyuz0/amd-strix-halo-vllm-toolboxes/5.2-software-stack — documents TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL as required for gfx1151
+- **ROCm PyTorch compatibility (latest):** https://rocm.docs.amd.com/en/latest/compatibility/ml-compatibility/pytorch-compatibility.html — confirms experimental AOTriton support for gfx1151
 - **bkpaine AMD Strix Halo AI Guide:** https://github.com/bkpaine1/AMD-Strix-Halo-AI-Guide — daily-driver reference, contains audio tensor bug fix
 - **cdbb_writes (Medium, Dec 2025):** https://medium.com/@cdbb_writes/from-bare-metal-to-ai-powerhouse-setting-up-amds-strix-halo-a58a1f3bc675
 - **tinycomputers.io:** https://tinycomputers.io/posts/upgrading-rocm-7.0-to-7.2-on-amd-strix-halo-gfx1151.html
@@ -658,8 +642,7 @@ These need to be finalized before or during the install:
 1. **pip_auto_fix.list for package name swaps** — educated guess that it only
    handles version pinning, not name swaps (e.g., onnxruntime-gpu →
    onnxruntime-rocm). Testing needed.
-2. **Update scripts** — `update_comfyui.sh` is written by the template. More
-   scripts (e.g., `update_comfyui_and_python_dependencies.sh`) may be added.
+2. **Update scripts** — the `update/` directory contents haven't been written yet.
 3. **Snapshot script** �� exists in the old guide but needs updating for the
    new layout (tar `python_embeded/` and `ComfyUI/custom_nodes/`).
 4. **Shared model storage** — models currently live inside `ComfyUI/models/`.
@@ -676,7 +659,20 @@ These need to be finalized before or during the install:
   relative resolution (`../../` from Manager) lands in `ComfyUI/` correctly.
 - **uv venv compatibility:** Confirmed safe with `--seed`. Manager requires
   pip; `--seed` provides it. Venv structure is standard PEP 405.
-- **PyTorch install strategy:** Two-step pattern required. `--no-deps` from
-  AMD index first (pins ROCm wheels), then normal install with both indexes
-  for transitive deps. Single `--extra-index-url` causes pip to pick CUDA
-  torch from PyPI due to higher version number.
+- **`--extra-index-url`:** Required for all AMD index pip commands.
+  AMD's index doesn't host transitive deps.
+
+### Settled in rev 2 (2026-04-27)
+
+- **`backend:native` in `PYTORCH_HIP_ALLOC_CONF`:** Restored. Was dropped
+  without justification when consolidating community configs. Required to
+  select PyTorch's native allocator — some ROCm shell profiles set
+  `backend:malloc` which crashes PyTorch
+  ([ROCm/ROCm issue 6034](https://github.com/ROCm/ROCm/issues/6034)).
+- **`TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`:** Added to default env vars.
+  Enables experimental AOTriton SDPA kernels — 19x speedup documented in
+  ROCm issue 6034, used in SD3 inference testing (TheRock issue 3128),
+  kyuz0's vLLM toolboxes, and confirmed as experimental support in ROCm
+  PyTorch docs. This is a DIFFERENT variable from `FLASH_ATTENTION_TRITON_AMD_ENABLE`.
+- **All inline source references:** Fixed to use full URLs or full
+  `org/repo issue N` format with links. No more bare shorthand.

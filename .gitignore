@@ -18,6 +18,15 @@ ms-s1-max-setup/backups/
 .DS_Store
 Thumbs.db
 
+# Claude Code local (per-machine) settings
+.claude/settings.local.json
+
+# Ephemeral / generated output (build logs, captured runs, agent state)
+*.log
+scripts/script-output.md
+docs/interactive-config/.ralph-state.json
+docs/interactive-config/.progress.md
+
 # Research source material (large downloads, not for version control)
 research/textgen/textgen-main-4.6.2/
 research/textgen/textgen-main-4.6.2.zip
