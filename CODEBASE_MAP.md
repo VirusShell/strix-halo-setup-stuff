@@ -125,9 +125,8 @@ compose_dir = "~/ai-stack/core"  # docker-compose files live here
 models_dir = ""                  # optional; validated not under /home/
 [ports]                        # per-service port overrides
 [service_config]               # per-service config option values
-[service_config.open-webui]    # example: values from interactive config screen
-signup = true
-default_role = "user"
+[service_config.n8n]           # example: values from interactive config screen
+hostname = "n8n.local"
 [logging]
 enabled = true
 verbose = false
@@ -314,7 +313,7 @@ Declares LLM backends that this service can connect to. Rendered as `{backend_co
 | `note` | no | Marker text for `_external` services (e.g., "not managed by this tool") |
 
 **Compose body placeholders:**
-- `{port}`, `{home}`, `{compose_dir}`, `{infra_root}` (deprecated), `{secret_hex}` (generates 64-char random hex string via `secrets.token_hex(32)`), `{config_<key>}` (from `[[config_options]]` — e.g., `{config_hostname}`, `{config_signup}`)
+- `{port}`, `{home}`, `{compose_dir}`, `{infra_root}` (deprecated), `{secret_hex}` (generates 64-char random hex string via `secrets.token_hex(32)`), `{config_<key>}` (from `[[config_options]]` — e.g., `{config_hostname}`)
 
 **Native step types:**
 ```toml

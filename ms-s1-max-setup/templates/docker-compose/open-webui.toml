@@ -6,32 +6,6 @@ install_method = "docker-compose"
 default_port = 3000
 detect_container = "open-webui"
 
-[[config_options]]
-key = "signup"
-label = "Enable signup"
-type = "bool"
-default = false
-
-[[config_options]]
-key = "default_role"
-label = "Default user role"
-type = "choice"
-default = "pending"
-choices = ["pending", "user", "admin"]
-
-[[config_options]]
-key = "autocomplete"
-label = "Autocomplete generation"
-type = "bool"
-default = false
-
-[[config_options]]
-key = "rag_engine"
-label = "RAG embedding engine"
-type = "choice"
-default = "ollama"
-choices = ["ollama", "openai"]
-
 post_install_notes = """
 Open: http://localhost:{port}/
 
@@ -39,13 +13,8 @@ First visit creates an admin account.
 
 {backend_connections}
 
-Embeddings: uses Ollama (RAG_EMBEDDING_ENGINE=ollama). If Ollama is
-unavailable, falls back to local SentenceTransformers (~500 MB RAM).
-
 Data: open-webui Docker volume at /app/backend/data (SQLite, uploads,
 vector DB, config).
-
-Secret key: auto-generated in the compose file (WEBUI_SECRET_KEY).
 """
 
 [docker_compose]
@@ -58,14 +27,6 @@ services:
     restart: unless-stopped
     ports:
       - "{port}:8080"
-    environment:
-      - WEBUI_SECRET_KEY={secret_hex}
-      - WEBUI_AUTH=True
-      - DEFAULT_USER_ROLE={config_default_role}
-      - ENABLE_SIGNUP={config_signup}
-      - RAG_EMBEDDING_ENGINE={config_rag_engine}
-      - OLLAMA_BASE_URL=http://host.docker.internal:11434
-      - ENABLE_AUTOCOMPLETE_GENERATION={config_autocomplete}
     volumes:
       - open-webui:/app/backend/data
     extra_hosts:
