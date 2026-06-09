@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Release packaging.** `scripts/package.sh` builds clean
+  `strix-halo-setup-<version>.zip`/`.tar.gz` artifacts (tool only — no research,
+  docs, tests, or runtime state), and a `Release` GitHub Actions workflow runs
+  the test suite, verifies the pushed tag matches `TOOL_VERSION`, and publishes
+  those artifacts to a GitHub Release on every `v*` tag.
+
 ## [0.16.0] — 2026-06-08
 
 ### Changed

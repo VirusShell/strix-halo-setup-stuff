@@ -19,10 +19,24 @@ benefit, but the defaults are tuned for the MS-S1 MAX.
   when done. Nothing is installed system-wide by the tool itself.
 - **Zero runtime dependencies.** Python 3.12+ stdlib only. No pip, no venv.
 
-## Usage
+## Install
 
-The tool lives in [`strix-halo-setup/`](strix-halo-setup/). Copy that folder to
-the target machine and run it:
+**Recommended — download a release.** Grab the latest
+`strix-halo-setup-<version>.zip` from the
+[Releases page](https://github.com/VirusShell/strix-halo-setup-stuff/releases),
+copy it to the target machine, unzip, and run it:
+
+```bash
+unzip strix-halo-setup-*.zip
+cd strix-halo-setup
+python3 setup.py
+```
+
+The release archive contains **only the tool** — no research, docs, or tests.
+Nothing is installed system-wide; delete the folder when you're done.
+
+**From source.** The tool lives in [`strix-halo-setup/`](strix-halo-setup/).
+Clone or download this repository and run it from that folder:
 
 ```bash
 cd strix-halo-setup
@@ -51,7 +65,7 @@ from Settings, and configure host-level options from the Host menu.
 
 ```
 .
-├── strix-halo-setup/        # The setup tool (copy this to the machine)
+├── strix-halo-setup/        # The setup tool — this is what a release ships
 │   ├── setup.py             # Entry point
 │   ├── lib/                 # Internal modules
 │   ├── templates/           # Service definitions (TOML, one per service)
@@ -59,9 +73,11 @@ from Settings, and configure host-level options from the Host menu.
 │   │   ├── native/
 │   │   └── distrobox/
 │   └── CHANGELOG.md         # Versioned change history (Keep a Changelog)
+├── scripts/                 # Standalone utilities + release packaging
 ├── tests/                   # unittest suite (GRUB parser, config system)
 ├── docs/                    # User-facing reference docs and setup guides
 ├── research/                # Research findings — background for the defaults
+├── .github/workflows/       # CI: builds + publishes a release zip on each v* tag
 └── CODEBASE_MAP.md          # Architecture, module map, template schema
 ```
 
@@ -93,6 +109,18 @@ The test suite covers two areas:
   round-trips.
 
 All other behavior is validated by manual testing on the target hardware.
+
+## Releasing
+
+Releases are built automatically by CI. To cut one:
+
+1. Bump `TOOL_VERSION` in `strix-halo-setup/lib/config.py` and add a dated
+   section to `strix-halo-setup/CHANGELOG.md`.
+2. Commit, then tag and push: `git tag v0.16.0 && git push origin v0.16.0`.
+
+The `Release` workflow runs the tests, verifies the tag matches `TOOL_VERSION`,
+and publishes `strix-halo-setup-<version>.zip`/`.tar.gz` to a GitHub Release.
+Build the same artifacts locally with `scripts/package.sh`.
 
 ## License
 

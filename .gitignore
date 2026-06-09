@@ -11,6 +11,9 @@ htmlcov/
 # Tool-generated backups
 strix-halo-setup/backups/
 
+# Release build artifacts (scripts/package.sh, release CI)
+/dist/
+
 # Editor / OS
 .vscode/
 .idea/

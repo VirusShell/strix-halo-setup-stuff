@@ -43,7 +43,8 @@ strix-halo-setup-stuff/                # Repo root
 ├── scripts/                            # Standalone utility scripts
 │   ├── remove-anythingllm.sh           # Complete AnythingLLM removal
 │   ├── link-textgen-models.sh          # Retroactively symlink TextGen models to shared storage
-│   └── verify-fhs-paths.sh             # Probe live FHS service paths on the box
+│   ├── verify-fhs-paths.sh             # Probe live FHS service paths on the box
+│   └── package.sh                      # Build release zip/tar.gz (tool only) — used by CI
 ├── tests/                              # Unit tests (pytest)
 │   ├── test_grub.py                    # GRUB merge logic
 │   └── test_config_system.py           # Interactive config system
@@ -60,6 +61,7 @@ strix-halo-setup-stuff/                # Repo root
 │   └── textgen/
 │       ├── PLAN-textgen-template-rework.md
 │       └── textgen-requirements-and-backends.md
+├── .github/workflows/                  # CI — release.yml packages a zip on each v* tag
 │
 └── strix-halo-setup/                   # THE TOOL (self-contained)
     ├── setup.py                        # Entry point + main menu loop
