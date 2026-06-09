@@ -61,6 +61,6 @@ fi
 
 echo ""
 echo "Done. AnythingLLM has been completely removed."
-echo "If it was tracked by ms-s1-max-setup, run the tool and select"
+echo "If it was tracked by strix-halo-setup, run the tool and select"
 echo "Services → AnythingLLM → Uninstall to clean up state.toml,"
 echo "or run: python3 setup.py --reset-state"

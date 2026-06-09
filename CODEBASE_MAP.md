@@ -1,10 +1,11 @@
-# Codebase Map — ms-s1-max-setup
+# Codebase Map — strix-halo-setup
 
-Last updated: 2026-06-08 | Tool version: 0.15.0
+Last updated: 2026-06-08 | Tool version: 0.16.0
 
 ## Project Overview
 
-Interactive CLI setup tool for the Minisforum MS-S1 MAX on Ubuntu. Configures
+Interactive CLI setup tool for AMD Strix Halo (gfx1151) on Ubuntu, primarily
+designed for the Minisforum MS-S1 MAX. Configures
 host-level settings (kernel params, directories, user groups) and installs
 services via Docker Compose, native apt, or distrobox. Python 3.12+, stdlib
 only — no pip, no venv.
@@ -12,7 +13,7 @@ only — no pip, no venv.
 ## Directory Layout
 
 ```
-MS-S1_MAX/                              # Workspace root
+strix-halo-setup-stuff/                # Repo root
 ├── README.md                          # Project landing page (usage, repo layout)
 ├── LICENSE                             # MIT
 ├── CLAUDE.md                           # Project instructions for Claude Code
@@ -42,7 +43,8 @@ MS-S1_MAX/                              # Workspace root
 ├── scripts/                            # Standalone utility scripts
 │   ├── remove-anythingllm.sh           # Complete AnythingLLM removal
 │   ├── link-textgen-models.sh          # Retroactively symlink TextGen models to shared storage
-│   └── verify-fhs-paths.sh             # Probe live FHS service paths on the box
+│   ├── verify-fhs-paths.sh             # Probe live FHS service paths on the box
+│   └── package.sh                      # Build release zip/tar.gz (tool only) — used by CI
 ├── tests/                              # Unit tests (pytest)
 │   ├── test_grub.py                    # GRUB merge logic
 │   └── test_config_system.py           # Interactive config system
@@ -59,8 +61,9 @@ MS-S1_MAX/                              # Workspace root
 │   └── textgen/
 │       ├── PLAN-textgen-template-rework.md
 │       └── textgen-requirements-and-backends.md
+├── .github/workflows/                  # CI — release.yml packages a zip on each v* tag
 │
-└── ms-s1-max-setup/                    # THE TOOL (self-contained)
+└── strix-halo-setup/                   # THE TOOL (self-contained)
     ├── setup.py                        # Entry point + main menu loop
     ├── config.toml                     # [runtime] User preferences
     ├── state.toml                      # [runtime] Activity history

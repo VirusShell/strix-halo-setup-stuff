@@ -114,13 +114,13 @@ if [ -f "$SCRIPT_DIR/.enable_rocm_nightlies" ]; then
     ENV_DIR="$SCRIPT_DIR/installer_files/env"
     MARKER="$SCRIPT_DIR/.rocm_nightlies_applied"
     if [ -d "$ENV_DIR" ] && [ ! -f "$MARKER" ]; then
-        echo "[MS-S1 MAX] Installing native gfx1151 PyTorch wheels..."
+        echo "[strix-halo-setup] Installing native gfx1151 PyTorch wheels..."
         "$ENV_DIR/bin/pip" install --no-deps --force-reinstall \
             torch torchvision torchaudio \
             --index-url {nightlies_index}
         unset HSA_OVERRIDE_GFX_VERSION
         touch "$MARKER"
-        echo "[MS-S1 MAX] Native gfx1151 wheels installed. HSA_OVERRIDE not needed."
+        echo "[strix-halo-setup] Native gfx1151 wheels installed. HSA_OVERRIDE not needed."
     fi
 fi
 
@@ -140,13 +140,13 @@ if [ -f "$SCRIPT_DIR/.enable_rocm_nightlies" ]; then
     ENV_DIR="$SCRIPT_DIR/installer_files/env"
     MARKER="$SCRIPT_DIR/.rocm_nightlies_applied"
     if [ -d "$ENV_DIR" ] && [ ! -f "$MARKER" ]; then
-        echo "[MS-S1 MAX] Installing native gfx1151 PyTorch wheels..."
+        echo "[strix-halo-setup] Installing native gfx1151 PyTorch wheels..."
         "$ENV_DIR/bin/pip" install --no-deps --force-reinstall \
             torch torchvision torchaudio \
             --index-url {nightlies_index}
         unset HSA_OVERRIDE_GFX_VERSION
         touch "$MARKER"
-        echo "[MS-S1 MAX] Native gfx1151 wheels installed. HSA_OVERRIDE not needed."
+        echo "[strix-halo-setup] Native gfx1151 wheels installed. HSA_OVERRIDE not needed."
     fi
 fi
 

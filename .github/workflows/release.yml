@@ -1,0 +1,80 @@
+name: Release
+
+# Cut a release by pushing a version tag:
+#   git tag v0.16.0 && git push origin v0.16.0
+# The tag must match TOOL_VERSION in strix-halo-setup/lib/config.py.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run tests
+        run: python -m unittest discover tests
+
+      - name: Verify tag matches tool version
+        id: ver
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          TOOL_VERSION="$(grep -E '^TOOL_VERSION' strix-halo-setup/lib/config.py \
+              | sed -E 's/.*"([^"]+)".*/\1/')"
+          if [ "$VERSION" != "$TOOL_VERSION" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match TOOL_VERSION ${TOOL_VERSION} in strix-halo-setup/lib/config.py"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build release artifacts
+        run: bash scripts/package.sh "${{ steps.ver.outputs.version }}"
+
+      - name: Assemble release notes
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          {
+            echo "## Install"
+            echo
+            echo "Download \`strix-halo-setup-${VERSION}.zip\`, unzip on the target machine, then:"
+            echo
+            echo '```bash'
+            echo "cd strix-halo-setup"
+            echo "python3 setup.py"
+            echo '```'
+            echo
+            echo "Requires Python 3.12+ (Ubuntu 24.04+). The archive contains only the tool — no research, docs, or tests."
+            echo
+            echo "## Changes"
+            echo
+            awk -v ver="$VERSION" '
+              $0 ~ "^## \\["ver"\\]" {flag=1; next}
+              flag && /^## \[/ {exit}
+              flag {print}
+            ' strix-halo-setup/CHANGELOG.md
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/strix-halo-setup-${VERSION}.zip" \
+            "dist/strix-halo-setup-${VERSION}.tar.gz" \
+            --title "v${VERSION}" \
+            --notes-file release-notes.md \
+            --verify-tag
