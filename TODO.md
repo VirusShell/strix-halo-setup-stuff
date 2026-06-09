@@ -1,6 +1,6 @@
 # TODO
 
-Backlog of ideas, improvements, and known issues for ms-s1-max-setup.
+Backlog of ideas, improvements, and known issues for strix-halo-setup.
 
 ## Open
 

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-06-08
+
+### Changed
+- **Rebranded to "Strix Halo Setup Tool"** ahead of the public GitHub release
+  (`strix-halo-setup-stuff`). The tool directory is now `strix-halo-setup/`
+  (was `ms-s1-max-setup/`), and the CLI `prog`, `--version` string, menu
+  header, first-run welcome, session-log header, and `config.toml`/`state.toml`
+  comment headers all read "Strix Halo Setup Tool" / `strix-halo-setup`. The
+  tool still targets AMD Strix Halo (`gfx1151`) and remains primarily designed
+  for and tested on the Minisforum MS-S1 MAX — hardware references to the
+  MS-S1 MAX are unchanged. Test fixtures (`tests/`), `.gitignore`, and the
+  AnythingLLM removal script were updated to the new directory name. Dated
+  documents under `research/` and `docs/archive/` keep the old name as a
+  historical record.
+
 ## [0.15.0] — 2026-06-08
 
 ### Added

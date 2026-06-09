@@ -1,13 +1,14 @@
-# MS-S1 MAX Setup Tool
+# Strix Halo Setup Tool
 
-A setup assistant for the Minisforum MS-S1 MAX running Ubuntu 24.04+. It helps
-get a fresh machine into a working state for AI inference and general
+A setup assistant for AMD Strix Halo (`gfx1151`) machines running Ubuntu 24.04+.
+It helps get a fresh machine into a working state for AI inference and general
 infrastructure use, and helps existing users verify and correct their
 configuration.
 
-The tool targets the AMD Strix Halo (`gfx1151`) platform specifically, and
-ships with researched, hardware-aware defaults for ROCm and the AI inference
-services it can install.
+It was primarily designed for and tested on the Minisforum MS-S1 MAX, and ships
+with researched, hardware-aware defaults for ROCm and the AI inference services
+it can install. Other Strix Halo systems share the same APU and should largely
+benefit, but the defaults are tuned for the MS-S1 MAX.
 
 ## Design principles
 
@@ -20,11 +21,11 @@ services it can install.
 
 ## Usage
 
-The tool lives in [`ms-s1-max-setup/`](ms-s1-max-setup/). Copy that folder to
+The tool lives in [`strix-halo-setup/`](strix-halo-setup/). Copy that folder to
 the target machine and run it:
 
 ```bash
-cd ms-s1-max-setup
+cd strix-halo-setup
 python3 setup.py
 ```
 
@@ -50,7 +51,7 @@ from Settings, and configure host-level options from the Host menu.
 
 ```
 .
-├── ms-s1-max-setup/         # The setup tool (copy this to the machine)
+├── strix-halo-setup/        # The setup tool (copy this to the machine)
 │   ├── setup.py             # Entry point
 │   ├── lib/                 # Internal modules
 │   ├── templates/           # Service definitions (TOML, one per service)

@@ -1,4 +1,4 @@
-# MS-S1 MAX Setup Tool
+# Strix Halo Setup Tool
 
 ## Codebase Reference
 

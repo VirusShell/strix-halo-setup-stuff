@@ -36,7 +36,7 @@ __all__ = [
 ]
 
 
-TOOL_VERSION = "0.15.0"
+TOOL_VERSION = "0.16.0"
 
 CONFIG_FILENAME = "config.toml"
 STATE_FILENAME = "state.toml"
@@ -152,14 +152,14 @@ def save_state(tool_root: Path, state: dict) -> None:
 
 def _config_header() -> str:
     return (
-        "# MS-S1 MAX Setup Tool — user configuration\n"
+        "# Strix Halo Setup Tool — user configuration\n"
         "# Edit freely. Unknown keys are ignored; missing keys fall back to defaults.\n"
     )
 
 
 def _state_header() -> str:
     return (
-        "# MS-S1 MAX Setup Tool — activity state\n"
+        "# Strix Halo Setup Tool — activity state\n"
         "# Tracks what the tool has done. Safe to delete (the tool will re-detect\n"
         "# what's installed on next run).\n"
     )

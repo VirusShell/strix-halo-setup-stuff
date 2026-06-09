@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MS-S1 MAX Setup Tool — entry point and top-level menu loop.
+"""Strix Halo Setup Tool — entry point and top-level menu loop.
 
 Run: ``python3 setup.py``
 
@@ -36,8 +36,11 @@ __version__ = config_mod.TOOL_VERSION
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line flags."""
     parser = argparse.ArgumentParser(
-        prog="ms-s1-max-setup",
-        description="Setup assistant for the Minisforum MS-S1 MAX on Ubuntu 24.04+.",
+        prog="strix-halo-setup",
+        description=(
+            "Setup assistant for AMD Strix Halo (gfx1151) on Ubuntu 24.04+, "
+            "primarily designed for the Minisforum MS-S1 MAX."
+        ),
     )
     parser.add_argument(
         "--no-color",
@@ -52,7 +55,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--version",
         action="version",
-        version=f"ms-s1-max-setup {__version__}",
+        version=f"strix-halo-setup {__version__}",
     )
     return parser.parse_args(argv)
 
@@ -384,7 +387,7 @@ def main_menu(tool_root: Path) -> int:
             ("4", "Settings", "Tool configuration", None),
             ("q", "Quit", "", None),
         ]
-        header = f"MS-S1 MAX Setup Tool · v{__version__}"
+        header = f"Strix Halo Setup Tool · v{__version__}"
         subheader = detect.brief_environment_line(cfg)
         if log_path:
             subheader += f"  |  Log: {log_path.name}"
@@ -423,7 +426,7 @@ def onboarding(tool_root: Path):
     ui.clear_screen()
     ui.section("Welcome")
     print(
-        "MS-S1 MAX Setup Tool. First run — defaults written:\n"
+        "Strix Halo Setup Tool. First run — defaults written:\n"
         f"  Compose directory: {cfg['paths']['compose_dir']}\n"
         "\n"
         "Change from the menus when you're ready:\n"

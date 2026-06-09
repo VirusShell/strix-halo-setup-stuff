@@ -38,7 +38,7 @@ def init(
     _log_path = logs_dir / f"setup-{datetime.now().strftime('%Y%m%dT%H%M%S')}.log"
     _handle = open(_log_path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
     _handle.write(
-        f"=== MS-S1 MAX Setup Tool — {datetime.now().isoformat()} "
+        f"=== Strix Halo Setup Tool — {datetime.now().isoformat()} "
         f"(pid {os.getpid()}) ===\n"
     )
     return _log_path

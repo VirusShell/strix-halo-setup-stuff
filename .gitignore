@@ -9,7 +9,7 @@ __pycache__/
 htmlcov/
 
 # Tool-generated backups
-ms-s1-max-setup/backups/
+strix-halo-setup/backups/
 
 # Editor / OS
 .vscode/
